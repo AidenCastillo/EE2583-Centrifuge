@@ -1,1 +1,1 @@
-# EE2583-Project
+# EE2583-Centrifuge
