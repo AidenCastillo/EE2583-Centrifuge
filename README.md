@@ -1,9 +1,7 @@
-# EE2583-Communication-Project
+# EE2583-Centrifuge
 
-Communication Project for EE2583, Fall 2026.
+Centrifuge Project for EE2583, Fall 2026.
 Members: Aiden Castillo, Quinton Casbrun, Fielding Zogg, Ab Agboola
-
-A custom communication protocol implemented on the PIC16F1829 microcontroller. By interacting with physical components such as lazers, pistons, and rotary encoders, the project will demonstrate how data can be transmitted and received.
 
 # Getting Started
 
@@ -11,13 +9,13 @@ A custom communication protocol implemented on the PIC16F1829 microcontroller. B
 
 To get started with VSCode, follow these steps:
 
-Clone the repository to your local machine
-Open the cloned repo in VSCode.
-Install the MPLAB X extension for VSCode if you haven't already.
-Click File -> Add Folder to Workspace and select the `Firmware` folder
-You should now see both the `EE2583-Communication-Project`, `Firmware` folders in your VSCode workspace.
-Press Ctrl+Shift+P to open the command palette and search for "MPLAB CMake: Build" to build the project.
-To Program the device, press Ctrl+Shift+P to open the command palette and search for "MPLAB: Program device". Ensure you have your SNAP programmer connected and the Mplab extension detects it.
+1. Clone the repository to your local machine
+2. Open the cloned repo in VSCode.
+3. Install the MPLAB X extension for VSCode if you haven't already.
+4. Click File -> Add Folder to Workspace and select the `Firmware` folder
+5. You should now see both the `EE2583-Centrifuge`, `Firmware` folders in your VSCode workspace.
+6. Press Ctrl+Shift+P to open the command palette and search for "MPLAB CMake: Build" to build the project.
+7. To Program the device, press Ctrl+Shift+P to open the command palette and search for "MPLAB: Program device". Ensure you have your SNAP programmer connected and the Mplab extension detects it.
 
 # Contributing
 
