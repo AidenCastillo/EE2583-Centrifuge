@@ -6,6 +6,7 @@
 #include "include/uart.h"
 #include "include/i2c.h"
 #include "include/i2c_OLED.h"
+#include "include/pwm.h"
 
 // CONFIG1
 #pragma config FOSC = INTOSC    // Oscillator Selection (INTOSC oscillator
@@ -26,20 +27,7 @@
 #pragma config BORV = LO        // Brown-out Reset Voltage Selection low
 #pragma config LVP = ON        // Low-Voltage Programming Enabled
 
-//Function Prototypes
-
-//Global Variables 
-long PWM_freq = 1000;
-int TMR2PRESCALE = 4;
-
 #define OLED_ADDR 0x3C
-
-void __interrupt() ISR(void) {
-    // Check if Timer1 overflow interrupt occurred
-    if (TMR1IF) {
-
-    }
-}
 
 void toggleLED(int ledPin) {
     LATC ^= (1 << ledPin);
@@ -74,9 +62,29 @@ int main(){
     I2C_OLED_Pos(OLED_ADDR, 2, 20);
     OLED_PrintString(OLED_ADDR, "HELLO WORLD");
 #endif
-
-    while(1){
-        // Main loop
+    pwm_init();
+    
+    while(1) {
+        // Run fan at Low Speed (~25% / 1V effective)
+        set_fan_speed(250); 
+        OLED_Clear(OLED_ADDR);
+        I2C_OLED_Pos(OLED_ADDR, 0, 0);
+        OLED_PrintString(OLED_ADDR, "Fan Speed: Low");
+        __delay_ms(4000);
+        
+        // Run fan at Medium Speed (~60% / 2.4V effective)
+        set_fan_speed(600);
+        OLED_Clear(OLED_ADDR);
+        I2C_OLED_Pos(OLED_ADDR, 0, 0);
+        OLED_PrintString(OLED_ADDR, "Fan Speed: Medium");
+        __delay_ms(4000);
+        
+        // Run fan at Max Speed (100% / 4V effective)
+        set_fan_speed(1000); 
+        OLED_Clear(OLED_ADDR);
+        I2C_OLED_Pos(OLED_ADDR, 0, 0);
+        OLED_PrintString(OLED_ADDR, "Fan Speed: Max");
+        __delay_ms(4000);
     }
 
     return 0;
