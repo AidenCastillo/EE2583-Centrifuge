@@ -1,6 +1,5 @@
 #ifndef I2C_OLED_H
 #define I2C_OLED_H
-#ifdef OLED
 //  i2c_OLED.h
 
 #define I2C_WRITE 0
@@ -106,13 +105,23 @@ const unsigned char Font5x7[95][5] = {
     {0x10, 0x08, 0x18, 0x10, 0x08}  // ~
 };
 
-//I2C_OLED_Command(unsigned char); sends a command to the OLED
-void I2C_OLED_Command(unsigned char Slave, unsigned char Cmd) {
+
+
+void I2C_OLED_Commands(unsigned char Slave, unsigned char *Cmds, char Max) {
     i2c_Start();
     i2c_Address(Slave, I2C_WRITE);
     i2c_Write(0x00); // Control byte: Co = 0 (stream of subsequent bytes are commands), D/C# = 0 (Next byte is a command)
-    i2c_Write(Cmd);  // Send the actual command byte
+    
+    for (int i = 0; i < Max; i++) {
+        i2c_Write(Cmds[i]); 
+    }
+    
     i2c_Stop();
+}
+
+// I2C_OLED_Command(unsigned char); sends a command to the OLED
+void I2C_OLED_Command(unsigned char Slave, unsigned char Cmd) {
+    I2C_OLED_Commands(Slave, &Cmd, 1);
 }
 
 //void I2C_OLED_BLoff(char)   note put 0=off and 1=on
@@ -163,10 +172,11 @@ void I2C_OLED_Init(unsigned char Slave) {
 void I2C_OLED_Pos(unsigned char Slave, unsigned char Page, unsigned char Column) {
     if (Page > 7)    Page = 7; 
     if (Column > 127) Column = 127;
-
-    I2C_OLED_Command(Slave, 0xB0 + Page);                 // Set page start address
-    I2C_OLED_Command(Slave, 0x00 + (Column & 0x0F));      // Set lower nibble of column address
-    I2C_OLED_Command(Slave, 0x10 + ((Column >> 4) & 0x0F));// Set higher nibble of column address
+    unsigned char cmds[3];
+    cmds[0] = 0xB0 + Page;                 // Set page start address
+    cmds[1] = 0x00 + (Column & 0x0F);      // Set lower nibble of column address
+    cmds[2] = 0x10 + ((Column >> 4) & 0x0F); // Set higher nibble of column address
+    I2C_OLED_Commands(Slave, cmds, 3);
 }
 
 //IC2_OLED_Write_String(unsigned char *, char Max)  sends string to the I2C OLED display
@@ -194,9 +204,28 @@ void OLED_PrintChar(unsigned char Slave, char c) {
 }
 
 void OLED_PrintString(unsigned char Slave, const char *str) {
-    while (*str) {
-        OLED_PrintChar(Slave, *str++);
+    unsigned char index;
+    unsigned char i;
+    char c;
+
+    i2c_Start();
+    i2c_Address(Slave, I2C_WRITE);
+    i2c_Write(0x40);
+
+    while ((c = *str++) != '\0') {
+        if (c < 32 || c > 126) { // ASCII ranges between 32 and 126 for printable characters
+            c = '?';
+        }
+        index = c - 32;
+        
+        for (i = 0; i < 5; i++) {
+            i2c_Write(Font5x7[index][i]); // Send each byte of the character
+        }
+        
+        i2c_Write(0x00); // Send 1 empty column byte as spacing between letters
     }
+
+    i2c_Stop();
 }
 
 // Since we have limited ram, we need to clear w/ a function that loops through the entire display and clears it.
@@ -216,5 +245,26 @@ void OLED_Clear(unsigned char Slave) {
     }
 }
 
-#endif
+void display_RPM_Display(unsigned char Slave) {
+    unsigned int duty = (CCPR2L << 2) | ((CCP2CON >> 4) & 0x03);
+    unsigned int rpm = duty * 6;
+    unsigned int target = 1000 * 6;
+
+    char buffer[24];
+    I2C_OLED_Pos(Slave, 0, 0);
+    OLED_PrintString(Slave, "RPM CONTROLLER");
+
+    I2C_OLED_Pos(Slave, 2, 0);
+    sprintf(buffer, "RPM: %5u      ", rpm);
+    OLED_PrintString(Slave, buffer);
+
+    I2C_OLED_Pos(Slave, 4, 0);
+    sprintf(buffer, "PWM: %3u%%       ", duty);
+    OLED_PrintString(Slave, buffer);
+
+    I2C_OLED_Pos(Slave, 6, 0);
+    sprintf(buffer, "Target: %5u    ", target);
+    OLED_PrintString(Slave, buffer);
+}
+
 #endif

@@ -49,42 +49,37 @@ int main(){
     usartConfig();
     setup_comms();
 
-#ifdef OLED
     i2c_Init();  // Initialize I2C communication
 
     I2C_OLED_Init(OLED_ADDR);
-
+    
     OLED_Clear(OLED_ADDR);
-
-    I2C_OLED_Pos(OLED_ADDR, 0, 0); 
-    OLED_PrintString(OLED_ADDR, "OLED INITIALIZED");
-
-    I2C_OLED_Pos(OLED_ADDR, 2, 20);
-    OLED_PrintString(OLED_ADDR, "HELLO WORLD");
-#endif
     pwm_init();
     
     while(1) {
-        // Run fan at Low Speed (~25% / 1V effective)
-        set_fan_speed(250); 
-        OLED_Clear(OLED_ADDR);
-        I2C_OLED_Pos(OLED_ADDR, 0, 0);
-        OLED_PrintString(OLED_ADDR, "Fan Speed: Low");
-        __delay_ms(4000);
+        // // Run fan at Low Speed (~25% / 1V effective)
+        // set_fan_speed(250); 
+        // OLED_Clear(OLED_ADDR);
+        // I2C_OLED_Pos(OLED_ADDR, 0, 0);
+        // OLED_PrintString(OLED_ADDR, "Fan Speed: Low");
+        // __delay_ms(4000);
         
-        // Run fan at Medium Speed (~60% / 2.4V effective)
-        set_fan_speed(600);
-        OLED_Clear(OLED_ADDR);
-        I2C_OLED_Pos(OLED_ADDR, 0, 0);
-        OLED_PrintString(OLED_ADDR, "Fan Speed: Medium");
-        __delay_ms(4000);
+        // // Run fan at Medium Speed (~60% / 2.4V effective)
+        // set_fan_speed(600);
+        // OLED_Clear(OLED_ADDR);
+        // I2C_OLED_Pos(OLED_ADDR, 0, 0);
+        // OLED_PrintString(OLED_ADDR, "Fan Speed: Medium");
+        // __delay_ms(4000);
         
-        // Run fan at Max Speed (100% / 4V effective)
-        set_fan_speed(1000); 
-        OLED_Clear(OLED_ADDR);
-        I2C_OLED_Pos(OLED_ADDR, 0, 0);
-        OLED_PrintString(OLED_ADDR, "Fan Speed: Max");
-        __delay_ms(4000);
+        // // Run fan at Max Speed (100% / 4V effective)
+        // set_fan_speed(1000); 
+        // OLED_Clear(OLED_ADDR);
+        // I2C_OLED_Pos(OLED_ADDR, 0, 0);
+        // OLED_PrintString(OLED_ADDR, "Fan Speed: Max");
+        // __delay_ms(4000);
+        
+        display_RPM_Display(OLED_ADDR);
+        __delay_ms(1000);
     }
 
     return 0;
