@@ -4,3 +4,4 @@ cmake/
 out/
 !.vscode/Firmware.mplab.json
 !cmake/user.cmake
+*workspace
