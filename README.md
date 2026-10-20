@@ -5,6 +5,8 @@ Members: Aiden Castillo, Quinton Casbrun, Fielding Zogg, Ab Agboola
 
 # Getting Started
 
+[Getting Started With Git](Docs/Getting%20Started%20With%20Git.md)
+
 ## VSCode Setup
 
 To get started with VSCode, follow these steps:

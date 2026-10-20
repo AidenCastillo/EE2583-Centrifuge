@@ -1,1 +1,8 @@
 .venv
+_build/
+.vscode/
+cmake/
+out/
+!.vscode/Firmware.mplab.json
+!cmake/user.cmake
+*workspace
