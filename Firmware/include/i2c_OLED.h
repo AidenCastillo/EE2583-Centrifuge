@@ -245,25 +245,22 @@ void OLED_Clear(unsigned char Slave) {
     }
 }
 
-void display_RPM_Display(unsigned char Slave) {
-    unsigned int duty = (CCPR2L << 2) | ((CCP2CON >> 4) & 0x03);
-    unsigned int rpm = duty * 6;
-    unsigned int target = 1000 * 6;
-
-    char buffer[24];
-    I2C_OLED_Pos(Slave, 0, 0);
-    OLED_PrintString(Slave, "RPM CONTROLLER");
+void display_RPM_Display(unsigned char Slave, float target, float current) {
+    char buffer[22];
+    
+    unsigned int raw_hardware_duty = (CCPR2L << 2) | ((CCP2CON >> 4) & 0x03);
+    float duty_percent = ((float)raw_hardware_duty / 1000.0f) * 100.0f;
 
     I2C_OLED_Pos(Slave, 2, 0);
-    sprintf(buffer, "RPM: %5u      ", rpm);
+    sprintf(buffer, "TARGET:  %4.0f RPM", target);
     OLED_PrintString(Slave, buffer);
 
     I2C_OLED_Pos(Slave, 4, 0);
-    sprintf(buffer, "PWM: %3u%%       ", duty);
+    sprintf(buffer, "ACTUAL:  %4.0f RPM", current);
     OLED_PrintString(Slave, buffer);
 
     I2C_OLED_Pos(Slave, 6, 0);
-    sprintf(buffer, "Target: %5u    ", target);
+    sprintf(buffer, "DRIVE:   %3.1f%%   ", duty_percent);
     OLED_PrintString(Slave, buffer);
 }
 

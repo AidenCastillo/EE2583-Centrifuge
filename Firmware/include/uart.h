@@ -10,20 +10,34 @@
 #define TX_PIN TRISC4   //Transmit Pin
 
 void clockAndpin_config(){
-    OSCCON      =	0X6A;  	// Set up 4MHz for Fosc
-    INTCON      =   0;      // Disable interrupts execution until setup is done
-    OPTION_REG  =   0XC5;  	// Set up timer 0
-    TRISA   	= 	0X10;  //RA5 Green & RA2 Blue LEDs are outputs, RA4=input
-    TRISC   	=	0X20;  
+    OSCCON      = 0X6A;  // Set up 4MHz for Fosc
+    INTCON      = 0;     // Disable interrupts execution until setup is done
+    OPTION_REG  = 0XC5;  // Set up timer 0
     
-    PORTA   	= 	0;
-    LATA  	    = 	(1<<5)|(1<<2);  // RA5 & RA2 high
-    LATC  	    = 	(1<<6);         // RC6 (LED) high
+    // TRISA Configuration: 0x14 = 0b00010100
+    // RA5=Output(LED), RA4=Input(Tachometer), RA2=Output(LED)
+    TRISA       = 0X14;  
+    TRISC       = 0X20;  // RC5 input
     
-    ANSELA  	=   0X10;
-    ANSELB      =	0X70;  
-    ANSELC      =	0X00;
+    PORTA       = 0;
+    LATA        = (1<<5)|(1<<2);  // RA5 & RA2 high
+    LATC        = (1<<6);         // RC6 (LED) high
+    
+    ANSELA      = 0X00; 
+    ANSELB      = 0X70; 
+    ANSELC      = 0X00; 
+    
+    // Interrupt on change
+    IOCBP       = 0x00; // Disable Port B positive edge
+    IOCBN       = 0x00; // Disable Port B negative edge
+    
+    IOCAPbits.IOCAP4 = 1; // Enable Rising Edge detection on RA4
+    IOCANbits.IOCAN4 = 0; // Disable Falling Edge detection on RA4
+    
+    IOCAF       = 0x00;
+    INTCONbits.IOCIE = 1; // Turn on global Interrupt-On-Change system
 }
+
 
 void timer_config(){
     TMR1ON  	=   0;
