@@ -37,6 +37,9 @@
 // Fan pulse counter
 unsigned int fan_pulse_count = 0;
 
+float rpm = 0.0f;
+float target_rpm = 1000.0f;
+
 volatile unsigned char timer_100ms_ticks = 0;
 volatile unsigned char one_second_flag = 0;
 unsigned long lastUpdateTime = 0;
@@ -120,9 +123,10 @@ int main(){
     
 
     unsigned int final_count = 0;
-    float rpm = 0;
     char buffer[20];
-    float target_rpm = 1000;
+    target_rpm = 1000.0f;
+    unsigned int startup_timer = 0;
+    TMR0 = 0;
     
     while(1) {
         // Check if 1 second has elapsed
@@ -133,9 +137,28 @@ int main(){
             fan_pulse_count = 0; // Reset counter for the next second
             one_second_flag = 0; // Clear the flag
             INTCONbits.GIE = 1;
-            rpm = ((float)final_count * 30); 
 
-            smart_fan_control(target_rpm, rpm);
+            float calculated_rpm = ((float)final_count * 30); 
+
+            if (startup_timer < 5) {
+                startup_timer++;
+                set_fan_speed(1000); 
+                extern float current_pwm_output; 
+                current_pwm_output = 255.0f; 
+                
+                rpm = calculated_rpm; 
+            } 
+            else {
+                // If the noise spikes to an impossible value (e.g., above 4500 RPM), 
+                if (calculated_rpm > 4500.0f) {
+                    // It's electrical noise
+                } else {
+                    // It's a realistic reading. Accept it.
+                    rpm = calculated_rpm;
+                }
+
+                smart_fan_control(); 
+            }
 
             display_RPM_Display(OLED_ADDR, target_rpm, rpm);
         }
