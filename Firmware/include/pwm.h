@@ -6,13 +6,13 @@
 //Global Variables 
 #define PWM_freq 1000
 
-extern float rpm;
-extern float target_rpm;
+extern unsigned int rpm;
+extern unsigned int target_rpm;
 
-#define KP 0.025f
-#define MAX_ADJUSTMENT 2.0f
+#define KP 25
+#define MAX_ADJUSTMENT 2
 
-static float current_pwm_output = 0.0f;
+static unsigned int current_pwm_output = 0;
 
 static void pwm_init(void) {
     ANSELCbits.ANSC3 = 0; 
@@ -43,18 +43,22 @@ static void set_fan_speed(unsigned int duty_cycle) {
 }
 
 void smart_fan_control(void) {
-    float error = target_rpm - rpm;
-    float adjustment = KP * error;
+    int error = target_rpm - rpm;
+    int adjustment = (KP * error) / 1000;
 
     if (adjustment > MAX_ADJUSTMENT)       adjustment = MAX_ADJUSTMENT;
     else if (adjustment < -MAX_ADJUSTMENT) adjustment = -MAX_ADJUSTMENT;
 
-    current_pwm_output += adjustment;
+    int new_pwm = (int) current_pwm_output + adjustment;
+    
+    if (new_pwm < 0) new_pwm = 0;
+    else if (new_pwm > 255) new_pwm = 255;
+    
+    current_pwm_output = (unsigned int)(new_pwm);
 
-    if (current_pwm_output < 0.0f)        current_pwm_output = 0.0f;
-    else if (current_pwm_output > 255.0f) current_pwm_output = 255.0f;
+    // Need to multiply first to keep more precision
+    unsigned int hardware_duty = (unsigned int)(((unsigned long)current_pwm_output * PWM_freq) / 255);
 
-    unsigned int hardware_duty = (unsigned int)(current_pwm_output * (PWM_freq / 255.0f));
     set_fan_speed(hardware_duty);
 }
 

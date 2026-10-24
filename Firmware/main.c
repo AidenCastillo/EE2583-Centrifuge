@@ -36,9 +36,8 @@
 
 // Fan pulse counter
 unsigned int fan_pulse_count = 0;
-
-float rpm = 0.0f;
-float target_rpm = 1000.0f;
+unsigned int rpm = 0;
+unsigned int target_rpm = 1000;
 
 volatile unsigned char timer_100ms_ticks = 0;
 volatile unsigned char one_second_flag = 0;
@@ -130,7 +129,7 @@ int main(){
 
     unsigned int final_count = 0;
     char buffer[20];
-    target_rpm = 1000.0f;
+    target_rpm = 1000;
     unsigned int startup_timer = 0;
     TMR0 = 0;
     
@@ -176,7 +175,7 @@ int main(){
                             
                             printf("Number received: %d\n", parsed_rpm);
                             if (parsed_rpm >= 0 && parsed_rpm <= 4500) {
-                                target_rpm = (float)parsed_rpm;
+                                target_rpm = (unsigned int)parsed_rpm;
                             }
                         }
                         uart_state = UART_STATE_WAIT_CMD;
@@ -194,22 +193,20 @@ int main(){
             one_second_flag = 0; // Clear the flag
             INTCONbits.GIE = 1;
 
-            float calculated_rpm = ((float)final_count * 30); 
+            unsigned int calculated_rpm = ((unsigned int)final_count * 30); 
 
             if (startup_timer < 5) {
                 startup_timer++;
                 set_fan_speed(1000); 
-                extern float current_pwm_output; 
-                current_pwm_output = 255.0f; 
+                extern unsigned int current_pwm_output; 
+                current_pwm_output = 255; 
                 
                 rpm = calculated_rpm; 
             } 
             else {
                 // Was necessary for old 2003 fan, probably isn't needed anymore for the new artic fans
                 // If the noise spikes to an impossible value (e.g., above 4500 RPM), 
-                if (calculated_rpm > 4500.0f) {
-                    // It's electrical noise
-                } else {
+                if (calculated_rpm <= 4500) {
                     // It's a realistic reading. Accept it.
                     rpm = calculated_rpm;
                 }
