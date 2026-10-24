@@ -19,7 +19,7 @@ static void pwm_init(void) {
     TRISCbits.TRISC3 = 0; 
 
     // PWM Period
-    PR2 = 249; 
+    PR2 = 255; 
 
     // Configure CCP2 module for PWM Mode
     CCP2CON = 0b00001100; // Single output; PWM Mode active-high
@@ -56,8 +56,8 @@ void smart_fan_control(void) {
     
     current_pwm_output = (unsigned int)(new_pwm);
 
-    // Need to multiply first to keep more precision
-    unsigned int hardware_duty = (unsigned int)(((unsigned long)current_pwm_output * PWM_freq) / 255);
+    // Binary shift left by 2 to scale from 0-255 to 0-1023
+    unsigned int hardware_duty = (current_pwm_output << 2);
 
     set_fan_speed(hardware_duty);
 }
