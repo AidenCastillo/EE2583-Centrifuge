@@ -128,13 +128,11 @@ int main(){
     
 
     unsigned int final_count = 0;
-    char buffer[20];
     target_rpm = 1000;
     unsigned int startup_timer = 0;
     TMR0 = 0;
     
     while(1) {
-
         if (rx_flag) {
             char c = rx_char;
             rx_flag = 0;
@@ -185,8 +183,7 @@ int main(){
             }
         }
         // Check if 1 second has elapsed
-        if (one_second_flag) {
-            
+        if (one_second_flag) {            
             INTCONbits.GIE = 0;
             final_count = fan_pulse_count;
             fan_pulse_count = 0; // Reset counter for the next second
@@ -198,10 +195,10 @@ int main(){
             if (startup_timer < 5) {
                 startup_timer++;
                 set_fan_speed(1000); 
-                extern unsigned int current_pwm_output; 
-                current_pwm_output = 255; 
-                
                 rpm = calculated_rpm; 
+
+                extern unsigned long current_pwm_output;
+                current_pwm_output = 250000L;
             } 
             else {
                 // Was necessary for old 2003 fan, probably isn't needed anymore for the new artic fans
@@ -210,7 +207,6 @@ int main(){
                     // It's a realistic reading. Accept it.
                     rpm = calculated_rpm;
                 }
-
                 smart_fan_control(); 
             }
 
