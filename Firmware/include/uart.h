@@ -9,18 +9,29 @@
 #define RX_PIN TRISC5   //Recieve Pin
 #define TX_PIN TRISC4   //Transmit Pin
 
-void clockAndpin_config(){
+typedef enum {
+    UART_STATE_WAIT_CMD,
+    UART_STATE_READ_NUM
+} UartState_t;
+
+volatile UartState_t uart_state = UART_STATE_WAIT_CMD;
+volatile char cmd_buffer[4];
+volatile uint8_t cmd_idx = 0;
+volatile char num_buffer[7]; // 5 characters + null terminator
+volatile uint8_t num_idx = 0;
+
+static void clockAndpin_config(){
     OSCCON      = 0X6A;  // Set up 4MHz for Fosc
     INTCON      = 0;     // Disable interrupts execution until setup is done
     OPTION_REG  = 0XC5;  // Set up timer 0
     
     // TRISA Configuration: 0x14 = 0b00010100
-    // RA5=Output(LED), RA4=Input(Tachometer), RA2=Output(LED)
-    TRISA       = 0X14;  
+    // RA5=Input(Tachometer), RA2=Output(LED)
+    TRISA       = 0X20;  
     TRISC       = 0X20;  // RC5 input
     
     PORTA       = 0;
-    LATA        = (1<<5)|(1<<2);  // RA5 & RA2 high
+    LATA        = (1<<2);  // RA2 high
     LATC        = (1<<6);         // RC6 (LED) high
     
     ANSELA      = 0X00; 
@@ -31,15 +42,15 @@ void clockAndpin_config(){
     IOCBP       = 0x00; // Disable Port B positive edge
     IOCBN       = 0x00; // Disable Port B negative edge
     
-    IOCAPbits.IOCAP4 = 1; // Enable Rising Edge detection on RA4
-    IOCANbits.IOCAN4 = 0; // Disable Falling Edge detection on RA4
+    IOCAPbits.IOCAP5 = 1; // Enable Rising Edge detection on RA5
+    IOCANbits.IOCAN5 = 0; // Disable Falling Edge detection on RA5
     
     IOCAF       = 0x00;
     INTCONbits.IOCIE = 1; // Turn on global Interrupt-On-Change system
 }
 
 
-void timer_config(){
+static void timer_config(){
     TMR1ON  	=   0;
     TMR0    	=   0;
     TMR1H       =   0;
@@ -49,13 +60,13 @@ void timer_config(){
     TMR0    	=   0;  
 }
 
-void usartConfig(){
+static void usartConfig(){
     // Maps TX to RC4 and RX to RC5
     APFCON0bits.TXCKSEL = 1;   
     APFCON0bits.RXDTSEL = 1;  
 }
 
-void setup_comms(void){
+static void setup_comms(void){
 
 	RX_PIN = 1;
 	TX_PIN = 1;
@@ -66,6 +77,11 @@ void setup_comms(void){
     	SYNC=0;
     	SPEN=1;
     	BRGH=1;
+
+    // UART interrupts
+    RCSTAbits.CREN = 1;  // Enable continuous receive
+    PIR1bits.RCIF = 0;   // Clear receive flag
+    PIE1bits.RCIE = 1;   // Enable RX interrupts
 }
 
 void putch(char byte)

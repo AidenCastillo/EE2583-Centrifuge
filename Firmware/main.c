@@ -45,17 +45,8 @@ volatile unsigned char one_second_flag = 0;
 unsigned long lastUpdateTime = 0;
 const unsigned long updateInterval = 1000; // Update interval in milliseconds
 
-void toggleLED(int ledPin) {
-    LATC ^= (1 << ledPin);
-}
-
-void setLED(int ledPin, int state) {
-    if (state) {
-        LATC |= (1 << ledPin);
-    } else {
-        LATC &= ~(1 << ledPin);
-    }
-}
+volatile char rx_char = 0;
+volatile int rx_flag = 0;
 
 void timer1_init(void) {
     // T1CON: Clock source Fosc/4 (1MHz), 1:2 Prescaler (500kHz ticker), Timer1 ON
@@ -73,9 +64,9 @@ void timer1_init(void) {
 void __interrupt() ISR(void) {
     // External INT Pin Interrupt (Fan Pulses)
     if (INTCONbits.IOCIF) {
-        if (IOCAFbits.IOCAF4) { // Check if RA4 specifically triggered it
+        if (IOCAFbits.IOCAF5) { // Check if RA5 specifically triggered it
             fan_pulse_count++;
-            IOCAFbits.IOCAF4 = 0; // Clear individual pin flag
+            IOCAFbits.IOCAF5 = 0; // Clear individual pin flag
         }
         INTCONbits.IOCIF = 0; // Clear global IOC flag
     }
@@ -93,6 +84,21 @@ void __interrupt() ISR(void) {
         }
         
         PIR1bits.TMR1IF = 0; // Clear Timer1 interrupt flag
+    }
+
+    // UART RX Interrupt Handler
+    if (PIE1bits.RCIE && PIR1bits.RCIF) {
+        // Overrun error handling
+        if (RCSTAbits.OERR) {
+            RCSTAbits.CREN = 0;
+            RCSTAbits.CREN = 1;
+            uart_state = UART_STATE_WAIT_CMD; // Reset state
+            cmd_idx = 0;
+            num_idx = 0;
+        }
+
+        rx_char = RCREG;
+        rx_flag = 1;
     }
 }
 
@@ -115,8 +121,8 @@ int main(){
     OLED_PrintString(OLED_ADDR, "--- CENTRIFUGE ---");
 
     INTCONbits.INTF = 0; // Clear the external interrupt flag
-    INTCONbits.INTE = 0; // Disbale the external interrupt (RA2)
-    INTCONbits.IOCIE = 1; // Enable Interrupt-On-Change for RA4 (Fan Pulse Input)
+    INTCONbits.INTE = 0; // Disable the external interrupt (RA2)
+    INTCONbits.IOCIE = 1; // Enable Interrupt-On-Change for RA5 (Fan Pulse Input)
     INTCONbits.PEIE = 1; // Enable peripheral interrupts (Required for Timer1)
     INTCONbits.GIE  = 1; // Enable global interrupts
 
@@ -129,6 +135,56 @@ int main(){
     TMR0 = 0;
     
     while(1) {
+
+        if (rx_flag) {
+            char c = rx_char;
+            rx_flag = 0;
+
+            putch(c);
+
+            switch(uart_state) {
+                // check for RPM
+                case UART_STATE_WAIT_CMD:
+                    if (c == 'R' || c == 'r') {
+                        cmd_idx = 0;
+                        cmd_buffer[cmd_idx++] = c;
+                    } else if ((c == 'P' || c == 'p') && cmd_idx == 1) {
+                        cmd_buffer[cmd_idx++] = c;
+                    } else if ((c == 'M' || c == 'm') && cmd_idx == 2) {
+                        cmd_buffer[cmd_idx++] = '\0';
+                        uart_state = UART_STATE_READ_NUM;
+                        num_idx = 0;
+                        printf("Command received: RPM\n");
+                    } else {
+                        // Invalid command
+                        cmd_idx = 0;
+                    }
+                    break;
+                
+                case UART_STATE_READ_NUM:
+                    // Accept only decimal digits
+                    if (c >= '0' && c <= '9') {
+                        if (num_idx < sizeof(num_buffer) - 1) {
+                            num_buffer[num_idx++] = c;
+                        }
+                    } 
+                    // newlines or space delimiters will terminate input
+                    else if (c == '\r' || c == '\n' || c == ' ') {
+                        if (num_idx > 0) {
+                            num_buffer[num_idx] = '\0';
+                            int parsed_rpm = atoi((const char*)num_buffer);
+                            
+                            printf("Number received: %d\n", parsed_rpm);
+                            if (parsed_rpm >= 0 && parsed_rpm <= 4500) {
+                                target_rpm = (float)parsed_rpm;
+                            }
+                        }
+                        uart_state = UART_STATE_WAIT_CMD;
+                        num_idx = 0;
+                    }
+                    break;
+            }
+        }
         // Check if 1 second has elapsed
         if (one_second_flag) {
             
@@ -149,6 +205,7 @@ int main(){
                 rpm = calculated_rpm; 
             } 
             else {
+                // Was necessary for old 2003 fan, probably isn't needed anymore for the new artic fans
                 // If the noise spikes to an impossible value (e.g., above 4500 RPM), 
                 if (calculated_rpm > 4500.0f) {
                     // It's electrical noise

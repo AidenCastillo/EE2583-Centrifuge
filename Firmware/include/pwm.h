@@ -14,7 +14,7 @@ extern float target_rpm;
 
 static float current_pwm_output = 0.0f;
 
-void pwm_init(void) {
+static void pwm_init(void) {
     ANSELCbits.ANSC3 = 0; 
     TRISCbits.TRISC3 = 0; 
 
@@ -34,7 +34,7 @@ void pwm_init(void) {
 }
 
 
-void set_fan_speed(unsigned int duty_cycle) {
+static void set_fan_speed(unsigned int duty_cycle) {
     if(duty_cycle > PWM_freq) duty_cycle = PWM_freq;
     
     CCPR2L = (duty_cycle >> 2);
