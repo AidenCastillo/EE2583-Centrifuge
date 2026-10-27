@@ -1,6 +1,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <xc.h>
+#include <string.h>
 
 #include "include/config.h"
 #include "include/uart.h"
@@ -87,17 +88,35 @@ void __interrupt() ISR(void) {
 
     // UART RX Interrupt Handler
     if (PIE1bits.RCIE && PIR1bits.RCIF) {
-        // Overrun error handling
+        // Handle framing error (FERR)
+        if (RCSTAbits.FERR) {
+            char dummy = RCREG; // Clear framing error
+            RCSTAbits.SPEN = 0; 
+            RCSTAbits.SPEN = 1; // Reset EUSART peripheral
+            return;
+        }
+        // Handle overrun error (OERR)
         if (RCSTAbits.OERR) {
-            RCSTAbits.CREN = 0;
-            RCSTAbits.CREN = 1;
-            uart_state = UART_STATE_WAIT_CMD; // Reset state
-            cmd_idx = 0;
-            num_idx = 0;
+            RCSTAbits.CREN = 0; 
+            RCSTAbits.CREN = 1; // Reset continuous receive logic
+            rx_index = 0;
+            command_ready = 0;
+            return;
         }
 
-        rx_char = RCREG;
-        rx_flag = 1;
+        char received_byte = RCREG;
+        
+        // Combine recieved bytes into single buffer command
+        if (!command_ready) {
+            if (received_byte == '\n' || received_byte == '\r') {
+                if (rx_index > 0) {
+                    rx_buffer[rx_index] = '\0'; // Properly null terminate string
+                    command_ready = 1;          // Flag background main loop
+                }
+            } else if (rx_index < (RX_BUFFER_SIZE - 1)) {
+                rx_buffer[rx_index++] = received_byte;
+            }
+        }
     }
 }
 
@@ -133,54 +152,21 @@ int main(){
     TMR0 = 0;
     
     while(1) {
-        if (rx_flag) {
-            char c = rx_char;
-            rx_flag = 0;
-
-            putch(c);
-
-            switch(uart_state) {
-                // check for RPM
-                case UART_STATE_WAIT_CMD:
-                    if (c == 'R' || c == 'r') {
-                        cmd_idx = 0;
-                        cmd_buffer[cmd_idx++] = c;
-                    } else if ((c == 'P' || c == 'p') && cmd_idx == 1) {
-                        cmd_buffer[cmd_idx++] = c;
-                    } else if ((c == 'M' || c == 'm') && cmd_idx == 2) {
-                        cmd_buffer[cmd_idx++] = '\0';
-                        uart_state = UART_STATE_READ_NUM;
-                        num_idx = 0;
-                        printf("Command received: RPM\n");
-                    } else {
-                        // Invalid command
-                        cmd_idx = 0;
-                    }
-                    break;
-                
-                case UART_STATE_READ_NUM:
-                    // Accept only decimal digits
-                    if (c >= '0' && c <= '9') {
-                        if (num_idx < sizeof(num_buffer) - 1) {
-                            num_buffer[num_idx++] = c;
-                        }
-                    } 
-                    // newlines or space delimiters will terminate input
-                    else if (c == '\r' || c == '\n' || c == ' ') {
-                        if (num_idx > 0) {
-                            num_buffer[num_idx] = '\0';
-                            int parsed_rpm = atoi((const char*)num_buffer);
-                            
-                            printf("Number received: %d\n", parsed_rpm);
-                            if (parsed_rpm >= 0 && parsed_rpm <= 4500) {
-                                target_rpm = (unsigned int)parsed_rpm;
-                            }
-                        }
-                        uart_state = UART_STATE_WAIT_CMD;
-                        num_idx = 0;
-                    }
-                    break;
+        if (command_ready) {
+            char* target_ptr = strstr(rx_buffer, "TARGET:");
+            if (target_ptr != NULL) {
+                int parsed_rpm = atoi(target_ptr + 7);
+                if (parsed_rpm >= 0 && parsed_rpm <= 4500) {
+                    target_rpm = (unsigned int)parsed_rpm;
+                }
             }
+            else if (strstr(rx_buffer, "RESET") != NULL) {
+                target_rpm = 0;
+                current_pwm_output = 0;
+            }
+
+            rx_index = 0;
+            command_ready = 0;
         }
         // Check if 1 second has elapsed
         if (one_second_flag) {            
@@ -209,6 +195,13 @@ int main(){
                 }
                 smart_fan_control(); 
             }
+
+            // Scale down internal long values
+            unsigned long raw_pwm_copy = current_pwm_output;
+            unsigned int scaled_pwm_display = (unsigned int)(raw_pwm_copy / 1000L); 
+            if (scaled_pwm_display > 255) scaled_pwm_display = 255;
+
+            printf("RPM:%u,PWM:%u,TARGET:%u\r\n", rpm, scaled_pwm_display, target_rpm);
 
             display_RPM_Display(OLED_ADDR, target_rpm, rpm);
         }

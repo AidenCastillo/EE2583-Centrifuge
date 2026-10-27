@@ -15,10 +15,11 @@ typedef enum {
 } UartState_t;
 
 volatile UartState_t uart_state = UART_STATE_WAIT_CMD;
-volatile char cmd_buffer[4];
-volatile uint8_t cmd_idx = 0;
-volatile char num_buffer[7]; // 5 characters + null terminator
-volatile uint8_t num_idx = 0;
+#define RX_BUFFER_SIZE 48
+char rx_buffer[RX_BUFFER_SIZE];
+volatile uint8_t rx_index = 0;
+volatile uint8_t command_ready = 0;
+
 
 static void clockAndpin_config(){
     OSCCON      = 0X6A;  // Set up 4MHz for Fosc
