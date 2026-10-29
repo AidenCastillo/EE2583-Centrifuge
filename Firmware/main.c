@@ -187,13 +187,11 @@ int main(){
                 current_pwm_output = 250000L;
             } 
             else {
-                // Was necessary for old 2003 fan, probably isn't needed anymore for the new artic fans
-                // If the noise spikes to an impossible value (e.g., above 4500 RPM), 
-                if (calculated_rpm <= 4500) {
+                if (calculated_rpm <= 9000) {
                     // It's a realistic reading. Accept it.
                     rpm = calculated_rpm;
                 }
-                smart_fan_control(); 
+                smart_fan_control();
             }
 
             // Scale down internal long values
