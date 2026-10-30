@@ -27,12 +27,14 @@ static void clockAndpin_config(){
     OPTION_REG  = 0XC5;  // Set up timer 0
     
     // TRISA Configuration: 0x14 = 0b00010100
-    // RA5=Input(Tachometer), RA2=Output(LED), RA1=Output(Buzzer)
+    // RA5=Input(Tachometer), RA2=Output(LED), RA1=Output(Buzzer), RA0=Output(E-BRAKE-signal)
+    // RB7=Input(E-BRAKE-Input) 
     TRISA       = 0X20;  // RA5 input, RA2 output, RA1 output
+    TRISB       = 0X80;  // RB7 input
     TRISC       = 0X20;  // RC5 input
     
     PORTA       = 0;
-    LATA        = (1<<2) | (1<<1);  // RA2 high, RA1 high
+    LATA        = (1<<2) | (1<<1) | (1<<0);  // RA2 high, RA1 high, RA0 high
     LATC        = (1<<6);         // RC6 (LED) high
     
     ANSELA      = 0X00; 

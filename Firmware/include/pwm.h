@@ -44,6 +44,12 @@ static void set_fan_speed(unsigned int duty_cycle) {
 }
 
 void smart_fan_control(void) {
+    if (PORTBbits.RB7 == 0) {
+        // E-BRAKE is active, turn off the fan
+        current_pwm_output = 0;
+        set_fan_speed(0);
+        return;
+    }
     int error = (int)target_rpm - (int)rpm;
     long adjustment = (long)KP_SCALED * error;
 
