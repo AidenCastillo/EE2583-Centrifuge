@@ -194,6 +194,13 @@ int main(){
                 smart_fan_control();
             }
 
+            // If current rpm is in close range, turn on buzzer
+            if (rpm >= (target_rpm - 50) && rpm <= (target_rpm + 50)) {
+                LATA |= (1<<1);
+            } else {
+                LATA &= ~(1<<1);
+            }
+
             // Scale down internal long values
             unsigned long raw_pwm_copy = current_pwm_output;
             unsigned int scaled_pwm_display = (unsigned int)(raw_pwm_copy / 1000L); 
