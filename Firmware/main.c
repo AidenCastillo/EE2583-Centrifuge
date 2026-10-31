@@ -78,10 +78,10 @@ void __interrupt() ISR(void) {
         TMR1L = 0xB0; // Directly applying the low byte literal
         
         timer_100ms_ticks++;
-        if (timer_100ms_ticks >= 10) { // 100ms * 10 = 1 Second
-            one_second_flag = 1;       // Signal the main loop
-            timer_100ms_ticks = 0;     // Reset tick counter
-        }
+        // if (timer_100ms_ticks >= 10) { // 100ms * 10 = 1 Second
+        one_second_flag = 1;       // Signal the main loop
+            // timer_100ms_ticks = 0;     // Reset tick counter
+        // }
         
         PIR1bits.TMR1IF = 0; // Clear Timer1 interrupt flag
     }
@@ -176,39 +176,53 @@ int main(){
             one_second_flag = 0; // Clear the flag
             INTCONbits.GIE = 1;
 
-            unsigned int calculated_rpm = ((unsigned int)final_count * 30); 
+            unsigned int instant_rpm = ((unsigned int)final_count * 300);
 
-            if (startup_timer < 5) {
+            // 50 * 100ms = 5 seconds
+            if (startup_timer < 50) {
                 startup_timer++;
                 set_fan_speed(1000); 
-                rpm = calculated_rpm; 
+                rpm = instant_rpm;
 
                 extern unsigned long current_pwm_output;
                 current_pwm_output = 250000L;
             } 
             else {
-                if (calculated_rpm <= 9000) {
+                if (instant_rpm <= 9000) {
                     // It's a realistic reading. Accept it.
-                    rpm = calculated_rpm;
+                    if (rpm == 0 && instant_rpm > 0) {
+                        // First valid reading after startup, accept it directly
+                        rpm = instant_rpm;
+                    } else {
+                        // Smooth the RPM reading using a weighted average of the previous and current readings
+                        // Weighted average: 85% previous reading, 15% current reading
+                        rpm = (unsigned int)(((unsigned long)rpm * 85 + (unsigned long)instant_rpm * 15) / 100);
+                    }
                 }
                 smart_fan_control();
             }
 
-            // If current rpm is in close range, turn on buzzer
-            if (rpm >= (target_rpm - 50) && rpm <= (target_rpm + 50)) {
-                LATA |= (1<<1);
-            } else {
-                LATA &= ~(1<<1);
+            static unsigned char oled_divider = 0;
+            oled_divider++;
+            if (oled_divider >= 10) {
+                oled_divider = 0;
+                    
+                // If current rpm is in close range, turn on buzzer
+                if (rpm >= (target_rpm - 50) && rpm <= (target_rpm + 50)) {
+                    LATA |= (1<<1);
+                } else {
+                    LATA &= ~(1<<1);
+                }
+                
+                // Scale down internal long values
+                unsigned long raw_pwm_copy = current_pwm_output;
+                unsigned int scaled_pwm_display = (unsigned int)(raw_pwm_copy / 1000L); 
+                if (scaled_pwm_display > 255) scaled_pwm_display = 255;
+                
+                printf("RPM:%u,PWM:%u,TARGET:%u\r\n", rpm, scaled_pwm_display, target_rpm);
+                
+                display_RPM_Display(OLED_ADDR, target_rpm, rpm);
             }
-
-            // Scale down internal long values
-            unsigned long raw_pwm_copy = current_pwm_output;
-            unsigned int scaled_pwm_display = (unsigned int)(raw_pwm_copy / 1000L); 
-            if (scaled_pwm_display > 255) scaled_pwm_display = 255;
-
-            printf("RPM:%u,PWM:%u,TARGET:%u\r\n", rpm, scaled_pwm_display, target_rpm);
-
-            display_RPM_Display(OLED_ADDR, target_rpm, rpm);
         }
     }
     return 0;
