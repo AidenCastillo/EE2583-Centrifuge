@@ -12,9 +12,9 @@ extern unsigned int target_rpm;
 // To save memory, we scale most of the math to a 1000 scale then convert to the 1000 scale for the hardware PWM output.
 // We can now use integer and long math to avoid floating point operations.
 // Saved about 40% of total code size by using integer math.
-#define KP_SCALED 80 // Proportional gain (scaled)
+#define KP_SCALED 20 // Proportional gain (scaled)
 #define KI_SCALED 1 // Integral gain (scaled)
-#define KD_SCALED 12 // Derivative gain (scaled)
+#define KD_SCALED 3 // Derivative gain (scaled)
 #define MAX_ADJUSTMENT_POS  8000L // Maximum positive adjustment (scaled)
 #define MAX_ADJUSTMENT_NEG -12000L // Maximum negative adjustment (scaled)
 
