@@ -12,10 +12,15 @@ extern unsigned int target_rpm;
 // To save memory, we scale most of the math to a 1000 scale then convert to the 1000 scale for the hardware PWM output.
 // We can now use integer and long math to avoid floating point operations.
 // Saved about 40% of total code size by using integer math.
-#define KP_SCALED 25 
-#define MAX_ADJUSTMENT 2000
+#define KP_SCALED 10 // Proportional gain (scaled)
+#define KI_SCALED 0 // Integral gain (scaled)
+#define KD_SCALED 2 // Derivative gain (scaled)
+#define MAX_ADJUSTMENT_POS  8000L // Maximum positive adjustment (scaled)
+#define MAX_ADJUSTMENT_NEG -12000L // Maximum negative adjustment (scaled)
 
 static unsigned long current_pwm_output = 0;
+static long integral_error = 0;
+static long last_error = 0;
 
 static void pwm_init(void) {
     ANSELCbits.ANSC3 = 0; 
@@ -45,32 +50,87 @@ static void set_fan_speed(unsigned int duty_cycle) {
 
 void smart_fan_control(void) {
     if (PORTBbits.RB7 == 0) {
-        // E-BRAKE is active, turn off the fan
         current_pwm_output = 0;
+        integral_error = 0;
+        last_error = 0;
         set_fan_speed(0);
         return;
     }
+
     int error = (int)target_rpm - (int)rpm;
-    long adjustment = (long)KP_SCALED * error;
-
-    if (adjustment > MAX_ADJUSTMENT) {
-        adjustment = MAX_ADJUSTMENT;
-    } else if (adjustment < -MAX_ADJUSTMENT) {
-        adjustment = -MAX_ADJUSTMENT;
+    
+    long kp_active = KP_SCALED;
+    long kd_multiplier = 15L; 
+    
+    // Check if we are running in the low-speed zone
+    unsigned char is_low_speed = (target_rpm <= 600);
+    
+    if (is_low_speed) {
+        kp_active = KP_SCALED / 4;   
+        kd_multiplier = 5L;          
     }
 
-    long next_pwm = (long)current_pwm_output + adjustment;
+    long p_term;
+    long d_term;
+    long i_term;
+    long total_adjustment;
+    
+    if (error >= -50 && error <= 50) {
+        if (is_low_speed) {
+            // Low speed profile: freezes control adjustments to prevent oscillation
+            p_term = 0;
+            d_term = 0;
+            integral_error = 0; 
+            i_term = 0;
+            total_adjustment = 0; 
+        } else {
+            // High speed profile: maintain active PID tracking
+            p_term = (kp_active / 4) * error; 
+            d_term = 0; // Drop derivative near target to avoid noise spikes
+            
+            integral_error += error;
+            if (integral_error > 5000L) integral_error = 5000L;
+            else if (integral_error < -5000L) integral_error = -5000L;
+            i_term = (long)KI_SCALED * integral_error;
+            
+            total_adjustment = p_term + i_term + d_term;
+        }
+    } else {
+        // Far from target: apply full PID control
+        p_term = kp_active * error;
+        
+        integral_error += error; 
+        long max_int = is_low_speed ? 2000L : 8000L;
+        if (integral_error > max_int)  integral_error = max_int;
+        if (integral_error < -max_int) integral_error = -max_int;
+        i_term = (long)KI_SCALED * integral_error;
 
-    if (next_pwm < 0) {
-        next_pwm = 0;
-    } else if (next_pwm > 255000L) {
-        next_pwm = 255000L;
+        long current_delta = error - last_error;
+        d_term = kd_multiplier * current_delta; 
+        long max_d = is_low_speed ? 3000L : 12000L;
+        if (d_term > max_d)  d_term = max_d;
+        if (d_term < -max_d) d_term = -max_d;
+        
+        total_adjustment = p_term + i_term + d_term;
     }
+    
+    last_error = error;
+
+    long max_adj_pos = is_low_speed ? 2000L : MAX_ADJUSTMENT_POS;
+    long max_adj_neg = is_low_speed ? -4000L : MAX_ADJUSTMENT_NEG;
+
+    if (total_adjustment > max_adj_pos) total_adjustment = max_adj_pos;
+    if (total_adjustment < max_adj_neg) total_adjustment = max_adj_neg;
+
+    long next_pwm = (long)current_pwm_output + total_adjustment;
+
+    if (next_pwm < 0) next_pwm = 0;
+    else if (next_pwm > 1000000L) next_pwm = 1000000L;
     
     current_pwm_output = (unsigned long)next_pwm;
 
     // convert to 1000 scale
-    unsigned int hardware_duty = (unsigned int)((current_pwm_output * 2) / 510);
+    unsigned int hardware_duty = (unsigned int)((current_pwm_output * 2) / 1000);
 
     set_fan_speed(hardware_duty);
 }
