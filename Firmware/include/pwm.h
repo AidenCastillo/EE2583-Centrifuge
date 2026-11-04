@@ -49,11 +49,12 @@ static void pwm_init(void) {
 ///}
 
 
-static void set_fan_speed(unsigned int duty_cycle) {
+   static void set_fan_speed(unsigned int duty_cycle) {
     if(duty_cycle > PWM_freq) duty_cycle = PWM_freq;
 
-    // Invert PWM to account for the transistor
+#if FAN_PWM_INVERTED
     duty_cycle = PWM_freq - duty_cycle;
+#endif
 
     CCPR2L = (duty_cycle >> 2);
     CCP2CON = (CCP2CON & 0xCF) | ((duty_cycle & 0x03) << 4);

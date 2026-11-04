@@ -1,0 +1,178 @@
+ROTARY ENCODER INTEGRATION AND FAN PWM CONFIGURATION
+
+Purpose
+-------
+Adds a physical RPM adjustment knob to the existing fan controller. The encoder
+updates the same target_rpm variable used by the UART commands. The existing
+controller still measures RPM and decides how much PWM to apply.
+
+This work is on feature/rotary-encoder. It has not yet been merged with the new
+PID/tach controller on:
+4-implement-adjustment-and-kp-value-smart-adjustments-in-c
+
+Wiring
+------
+Encoder CLK -> RA4
+Encoder DT  -> RB5
+Encoder SW  -> RC0 (configured as an input; no button action yet)
+Encoder +   -> PIC VDD
+Encoder GND -> common ground
+
+Existing connections remain:
+Fan tach -> RA5
+Fan PWM transistor base resistor -> RC3
+OLED SDA -> RB4; SCL -> RB6
+UART TX -> RC4; RX -> RC5
+E-brake input -> RB7
+
+The encoder signal lines need pull-ups, normally provided by the module.
+Confirm that the module has reliable power, ground, and header connections.
+A loose wire caused severe erratic readings during testing; reseating it resolved
+that behavior.
+
+Encoder behavior and configuration
+----------------------------------
+Firmware/include/encoder.h contains these settings:
+
+ENCODER_RPM_STEP        100
+ENCODER_MAX_RPM         4500
+ENCODER_DIRECTION       -1
+ENCODER_EDGES_PER_CLICK 4
+
+On the tested wiring, clockwise increases the target and counterclockwise
+reduces it. The target is limited to 0-4500 RPM. Direction can be reversed by
+changing ENCODER_DIRECTION between 1 and -1.
+
+Four net valid transitions count as one click by default. Physical detents vary
+between encoder modules. If exactly two detents consistently give one change,
+test a value of 2 for ENCODER_EDGES_PER_CLICK. Do not use that setting to hide
+random missed clicks or bad connections.
+
+encoder_read() reads CLK and DT and identifies one of four signal states.
+encoder_init() configures the pins and rising/falling edge interrupts. It is
+called once, after clockAndpin_config(), before global interrupts are enabled.
+encoder_isr() checks forward and reverse transitions using explicit if/else
+conditions. Opposite transitions cancel ordinary contact bounce. A transition
+where both bits changed discards the unfinished click. Completed clicks are
+stored in a signed pending count, bounded to +/-100 to avoid overflow.
+encoder_update() copies and clears pending clicks with interrupts briefly off,
+restores the previous interrupt-enable state, and applies the RPM adjustment.
+It does not write PWM registers or print from the interrupt routine.
+
+Changes to main.c
+-----------------
+- Include include/encoder.h.
+- Call clockAndpin_config() once, followed by encoder_init().
+- Keep the RA5 tach handler in the existing IOC interrupt branch and add
+  encoder_isr() to that branch.
+- Remove the old assignment to INTCONbits.IOCIF. Individual IOC flags are
+  cleared by their respective handlers.
+- Remove the temporary encoder input-printing test and its manual pin setup.
+- Call encoder_update() after UART command processing and before the existing
+  once-per-second control/display block.
+- Keep the Timer1 and UART interrupt handlers.
+
+Working alongside UART and future input modules
+----------------------------------------------
+The encoder adjusts the current shared target; it does not keep a separate RPM
+setting. With no pending clicks, it leaves target_rpm untouched.
+
+Example:
+  UART receives TARGET:2000 followed by a newline -> target becomes 2000 RPM.
+  One clockwise click -> target becomes 2100 RPM.
+  No more input -> target remains 2100 RPM.
+  UART receives TARGET:1500 followed by a newline -> target becomes 1500 RPM.
+
+When a UART command and knob movement are pending in the same main-loop pass,
+UART is processed first and the knob adjustment is applied afterward. This is
+processing order, not a timestamped ordering of physical events.
+
+A future Bluetooth serial interface may reuse the parser if it sends compatible
+commands. Bluetooth/Android integration has not been tested in this change.
+An app should send a new target when requested by its user and use PIC telemetry
+to reflect the shared target. Continuously resending an old app value would
+repeatedly overwrite knob adjustments.
+
+This version does not implement control ownership, a latched stop mode, or input
+priority for stop commands. Existing RESET/startup behavior remains: queued knob
+movement can modify the target after RESET. A zero RPM target is not a new
+immediate-stop command.
+
+Configurable PWM inversion
+--------------------------
+Firmware/include/config.h now selects the wiring polarity:
+
+#define FAN_PWM_INVERTED 1
+
+1 = NPN transistor interface. The transistor inverts the PIC signal.
+0 = direct PIC PWM signal polarity.
+
+Rebuild and flash after changing this setting. Keep it at 1 for the tested
+transistor wiring. Selecting 0 does not establish whether a particular fan's
+electrical interface is suitable for direct connection.
+
+In pwm.h, set_fan_speed() limits the requested duty, then conditionally applies:
+
+    duty_cycle = PWM_freq - duty_cycle;
+
+The rest of the controller continues to request normal fan duty: larger values
+mean more requested drive. Do not add a second inversion elsewhere.
+
+In i2c_OLED.h, the DRIVE display reads hardware duty and conditionally converts
+it back to fan-command duty before calculating a percentage. That keeps the
+output polarity and displayed percentage controlled by one configuration flag.
+The existing include order loads config.h before pwm.h and i2c_OLED.h.
+
+The present hardware duty scale is 0-1000. The OLED conversion assumes that
+scale. PWM_freq is used as the duty limit in this code, despite its name.
+The current Timer2 configuration produces approximately 1 kHz PWM at 4 MHz.
+A frequency/period change requires checking the duty scale and OLED conversion.
+
+Other working baseline changes carried on this branch
+----------------------------------------------------
+- MAX_ADJUSTMENT changed from 2000 to 10000; KP_SCALED remains 25.
+  On the current once-per-second controller this allows approximately 3.92
+  percentage points of maximum duty adjustment per second. Smaller errors
+  produce smaller adjustments. This is not a fixed RPM change per second.
+- ANSELB changed from 0x70 to 0x00 so the relevant Port B inputs, including
+  OLED SDA, operate digitally.
+- The original five-second full-speed startup remains.
+- OLED and regular telemetry/control updates retain their existing nominal
+  once-per-second timing; individual knob changes may not display immediately.
+
+Validation and known limitations
+-------------------------------
+XC8 v3.10 built the encoder integration for PIC16F1829 successfully. The compiler
+reported duplication of encoder_read() for normal/interrupt call paths as an
+advisory. Conversion and unused-function warnings remain in existing modules.
+
+Host-side mocked-register tests exercised all 16 state transitions, direction,
+reversal cancellation, invalid transitions, target bounds, pending-count bounds,
+idle UART-target preservation, interrupt-state restoration, and preservation of
+the RA5 tach flag. Those tests do not reproduce physical timing or electrical
+noise.
+
+Bench testing reported successful encoder target adjustment after repairing a
+loose wire. ENCODER_DIRECTION was set to -1 for the desired knob direction.
+After adding selectable inversion, the build/flash and checks of encoder, UART,
+OLED DRIVE reporting, and fan response were reported successful on transistor
+wiring. Direct-wired mode has not been bench tested.
+
+Aggressive attempts to provoke miscounts can occasionally lose a click. Normal
+operation was reported satisfactory. Transition validation cannot recover edges
+that were missed, and this is not a guarantee against all electrical noise.
+Button actions, time selection, countdown, and Android/Bluetooth operation are
+not included in this version.
+
+Before merging the new controller
+---------------------------------
+Review the new PID/tach code against this branch, especially:
+- Shared target_rpm type, limits, and command handling.
+- RA5 tach interrupts and the added RA4/RB5 encoder interrupt handling.
+- Timer usage and control-update interval.
+- PWM period, duty scale, and exactly one polarity inversion.
+- OLED DRIVE conversion and UART telemetry scaling.
+- New PID tuning rather than blindly carrying over old adjustment constants.
+- Startup, stop, and reset behavior.
+
+Build and bench test the combined result before treating it as validated.
