@@ -110,6 +110,10 @@ static void encoder_isr(void) {
 
 // Call in the main loop, outside the once-per-second block.
 static void encoder_update(void) {
+
+    if(encoder_pending == 0){
+        return; 
+    }
     unsigned char interrupts_enabled = INTCONbits.GIE;
     signed char clicks;
     long rpm_change;
