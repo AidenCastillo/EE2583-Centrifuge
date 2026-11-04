@@ -126,6 +126,14 @@ void __interrupt() ISR(void) {
 int main(){
     /*Clock and Pin Configuration*/
     clockAndpin_config();      //Configures clock and pins, enables timers
+
+	ANSELA &= ~(1 << 4);   // RA4: CLK
+	ANSELB &= ~(1 << 5);   // RB5: DT
+	ANSELC &= ~(1 << 0);   // RC0: SW
+
+	TRISA |= (1 << 4);
+	TRISB |= (1 << 5);
+	TRISC |= (1 << 0);
     
     /*USART CONFIG*/
     usartConfig();
@@ -153,6 +161,23 @@ int main(){
     unsigned int startup_timer = 0;
 
     while(1) {
+    // Temporary encoder wiring test
+    static unsigned char previous_encoder = 0xFF;
+    
+    unsigned char clk = (PORTA >> 4) & 1;
+    unsigned char dt  = (PORTB >> 5) & 1;
+    unsigned char sw  =  PORTC       & 1;
+    
+    unsigned char encoder_state = (clk << 2) | (dt << 1) | sw;
+    
+    if (encoder_state != previous_encoder) {
+        previous_encoder = encoder_state;
+    
+        printf("CLK:%u DT:%u SW:%u\r\n",
+               (unsigned int)clk,
+               (unsigned int)dt,
+               (unsigned int)sw);
+    }
         if (command_ready) {
             uart_command_handler();
         }

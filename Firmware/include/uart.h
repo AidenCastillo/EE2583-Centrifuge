@@ -47,7 +47,7 @@ static void clockAndpin_config(){
     LATC        = (1<<6);         // RC6 (LED) high
     
     ANSELA      = 0X00; 
-    ANSELB      = 0X70; 
+    ANSELB      = 0X00; 
     ANSELC      = 0X00; 
     
     // Interrupt on change
