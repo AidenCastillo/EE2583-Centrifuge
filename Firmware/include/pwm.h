@@ -13,7 +13,7 @@ extern unsigned int target_rpm;
 // We can now use integer and long math to avoid floating point operations.
 // Saved about 40% of total code size by using integer math.
 #define KP_SCALED 25 
-#define MAX_ADJUSTMENT 2000
+#define MAX_ADJUSTMENT 10000
 
 static unsigned long current_pwm_output = 0;
 
@@ -36,9 +36,20 @@ static void pwm_init(void) {
     T2CON = 0b00000100;
 }
 
+////static void set_fan_speed(unsigned int duty_cycle) {
+   /// if(duty_cycle > PWM_freq) duty_cycle = PWM_freq;
+    
+  ///  CCPR2L = (duty_cycle >> 2);
+ ///   CCP2CON = (CCP2CON & 0xCF) | ((duty_cycle & 0x03) << 4);
+///}
+
+
 static void set_fan_speed(unsigned int duty_cycle) {
     if(duty_cycle > PWM_freq) duty_cycle = PWM_freq;
-    
+
+    // Invert PWM to account for the transistor
+    duty_cycle = PWM_freq - duty_cycle;
+
     CCPR2L = (duty_cycle >> 2);
     CCP2CON = (CCP2CON & 0xCF) | ((duty_cycle & 0x03) << 4);
 }
