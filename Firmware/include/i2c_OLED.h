@@ -244,14 +244,22 @@ void OLED_Clear(unsigned char Slave) {
         i2c_Stop();
     }
 }
-
-void display_RPM_Display(unsigned char Slave, unsigned int target, unsigned int current) {
+void display_RPM_Display(unsigned char Slave,
+                         unsigned int target,
+                         unsigned int current) {
     char buffer[22];
-    
-    unsigned int raw_hardware_duty = (CCPR2L << 2) | ((CCP2CON >> 4) & 0x03);
-   
-    unsigned int duty_percent = (1000U - raw_hardware_duty) / 10U; 
-   // unsigned int duty_percent = (raw_hardware_duty / 10); 
+
+    unsigned int raw_hardware_duty =
+        (CCPR2L << 2) | ((CCP2CON >> 4) & 0x03);
+
+    unsigned int fan_duty = raw_hardware_duty;
+
+#if FAN_PWM_INVERTED
+    fan_duty = 1000U - raw_hardware_duty;
+#endif
+
+    unsigned int duty_percent = fan_duty / 10U;
+
 
     I2C_OLED_Pos(Slave, 2, 0);
     sprintf(buffer, "TARGET:  %4d RPM", target);
