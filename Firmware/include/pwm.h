@@ -12,9 +12,9 @@ extern unsigned int target_rpm;
 // To save memory, we scale most of the math to a 1000 scale then convert to the 1000 scale for the hardware PWM output.
 // We can now use integer and long math to avoid floating point operations.
 // Saved about 40% of total code size by using integer math.
-#define KP_SCALED 20 // Proportional gain (scaled)
-#define KI_SCALED 1 // Integral gain (scaled)
-#define KD_SCALED 3 // Derivative gain (scaled)
+#define KP_SCALED 10 // Proportional gain (scaled)
+#define KI_SCALED 0 // Integral gain (scaled)
+#define KD_SCALED 2 // Derivative gain (scaled)
 #define MAX_ADJUSTMENT_POS  8000L // Maximum positive adjustment (scaled)
 #define MAX_ADJUSTMENT_NEG -12000L // Maximum negative adjustment (scaled)
 
@@ -125,12 +125,13 @@ void smart_fan_control(void) {
     long next_pwm = (long)current_pwm_output + total_adjustment;
 
     if (next_pwm < 0) next_pwm = 0;
-    else if (next_pwm > 255000L) next_pwm = 255000L;
+    else if (next_pwm > 1000000L) next_pwm = 1000000L;
     
     current_pwm_output = (unsigned long)next_pwm;
 
     // convert to 1000 scale
-    unsigned int hardware_duty = (unsigned int)((current_pwm_output * 2) / 510);
+    unsigned int hardware_duty = (unsigned int)((current_pwm_output * 2) / 1000);
+
     set_fan_speed(hardware_duty);
 }
 
