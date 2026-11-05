@@ -1,13 +1,13 @@
+#include <xc.h>
 #include <stdio.h>
 #include <stdlib.h>
-#include <xc.h>
 #include <string.h>
 
 #include "include/config.h"
-#include "include/uart.h"
 #include "include/i2c.h"
 #include "include/i2c_OLED.h"
 #include "include/pwm.h"
+#include "include/uart.h"
 
 // CONFIG1
 #pragma config FOSC = INTOSC    // Oscillator Selection (INTOSC oscillator
@@ -41,10 +41,10 @@ unsigned int rpm = 0;
 unsigned int target_rpm = 1000;
 
 volatile unsigned char timer_100ms_ticks = 0;
-volatile unsigned char one_second_flag = 0;
-unsigned long lastUpdateTime = 0;
+volatile unsigned char tach_flag = 0; // Triggered every 100ms by Timer1 ISR to record fan pulses and update RPM
+volatile unsigned long lastUpdateTime = 0;
 const unsigned long updateInterval = 1000; // Update interval in milliseconds
-
+volatile unsigned long current_time = 0;
 volatile char rx_char = 0;
 volatile int rx_flag = 0;
 
@@ -78,8 +78,8 @@ void __interrupt() ISR(void) {
         TMR1L = 0xB0; // Directly applying the low byte literal
         
         timer_100ms_ticks++;
+        tach_flag = 1;       // Signal the main loop
         // if (timer_100ms_ticks >= 10) { // 100ms * 10 = 1 Second
-        one_second_flag = 1;       // Signal the main loop
             // timer_100ms_ticks = 0;     // Reset tick counter
         // }
         
@@ -153,27 +153,14 @@ int main(){
     
     while(1) {
         if (command_ready) {
-            char* target_ptr = strstr(rx_buffer, "TARGET:");
-            if (target_ptr != NULL) {
-                int parsed_rpm = atoi(target_ptr + 7);
-                if (parsed_rpm >= 0 && parsed_rpm <= 4500) {
-                    target_rpm = (unsigned int)parsed_rpm;
-                }
-            }
-            else if (strstr(rx_buffer, "RESET") != NULL) {
-                target_rpm = 0;
-                current_pwm_output = 0;
-            }
-
-            rx_index = 0;
-            command_ready = 0;
+            uart_command_handler();
         }
         // Check if 1 second has elapsed
-        if (one_second_flag) {            
+        if (tach_flag) {            
             INTCONbits.GIE = 0;
             final_count = fan_pulse_count;
             fan_pulse_count = 0; // Reset counter for the next second
-            one_second_flag = 0; // Clear the flag
+            tach_flag = 0; // Clear the flag
             INTCONbits.GIE = 1;
 
             unsigned int instant_rpm = ((unsigned int)final_count * 300);

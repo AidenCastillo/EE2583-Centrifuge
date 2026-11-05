@@ -1,5 +1,9 @@
 #include <xc.h>
 
+#include <string.h>
+
+#include "preset.h"
+
 /*Serial Configuration*/
 #define BAUD 9600   //Bits per second transfer rate
 #define FOSC 4000000L   //Frequency Oscillator
@@ -19,6 +23,9 @@ volatile UartState_t uart_state = UART_STATE_WAIT_CMD;
 char rx_buffer[RX_BUFFER_SIZE];
 volatile uint8_t rx_index = 0;
 volatile uint8_t command_ready = 0;
+
+extern unsigned int target_rpm;
+extern unsigned long current_pwm_output;
 
 
 static void clockAndpin_config(){
@@ -85,6 +92,61 @@ static void setup_comms(void){
     RCSTAbits.CREN = 1;  // Enable continuous receive
     PIR1bits.RCIF = 0;   // Clear receive flag
     PIE1bits.RCIE = 1;   // Enable RX interrupts
+}
+
+void uart_command_handler(void) {
+    char* target_ptr = strstr(rx_buffer, "TARGET:");
+    if (target_ptr != NULL) {
+        int parsed_rpm = atoi(target_ptr + 7);
+        if (parsed_rpm >= 0 && parsed_rpm <= 4500) {
+            target_rpm = (unsigned int)parsed_rpm;
+        }
+    }
+    else if (strstr(rx_buffer, "PRESET1:") != NULL) {
+        char* preset_ptr = strstr(rx_buffer, "PRESET1:");
+        if (preset_ptr != NULL) {
+            unsigned int preset_rpm = atoi(preset_ptr + 8);
+            if (preset_rpm >= 0 && preset_rpm <= 4500) {
+                save_preset(1, preset_rpm, 60, 5000, 5000); // Example: 60s duration, 5s ramp up/down
+            }
+        }
+    }
+    else if (strstr(rx_buffer, "PRESET2:") != NULL) {
+        char* preset_ptr = strstr(rx_buffer, "PRESET2:");
+        if (preset_ptr != NULL) {
+            unsigned int preset_rpm = atoi(preset_ptr + 8);
+            if (preset_rpm >= 0 && preset_rpm <= 4500) {
+                save_preset(2, preset_rpm, 300, 10000, 10000); // Example: 5min duration, 10s ramp up/down
+            }
+        }
+    }
+    else if (strstr(rx_buffer, "LOAD_PRESET1") != NULL) {
+        struct Preset p = load_preset(1);
+        target_rpm = p.target_rpm;
+    }
+    else if (strstr(rx_buffer, "LOAD_PRESET2") != NULL) {
+        struct Preset p = load_preset(2);
+        target_rpm = p.target_rpm;
+    }
+    else if (strstr(rx_buffer, "STOP") != NULL) {
+        target_rpm = 0;
+        current_pwm_output = 0;
+    }
+    else if (strstr(rx_buffer, "START") != NULL) {
+        // Optionally handle a start command
+    }
+    else if (strstr(rx_buffer, "STATUS") != NULL) {
+        // printf("Current RPM: %u\n", rpm);
+        // printf("Target RPM: %u\n", target_rpm);
+        // printf("Current PWM Output: %lu\n", current_pwm_output);
+    }
+    else if (strstr(rx_buffer, "RESET") != NULL) {
+        target_rpm = 0;
+        current_pwm_output = 0;
+    }
+
+    rx_index = 0;
+    command_ready = 0;
 }
 
 void putch(char byte)
