@@ -18,14 +18,16 @@ typedef enum {
     UART_STATE_READ_NUM
 } UartState_t;
 
-volatile UartState_t uart_state = UART_STATE_WAIT_CMD;
 #define RX_BUFFER_SIZE 48
 char rx_buffer[RX_BUFFER_SIZE];
 volatile uint8_t rx_index = 0;
 volatile uint8_t command_ready = 0;
 
+extern volatile unsigned char is_running;
+extern unsigned int profile_target;
 extern unsigned int target_rpm;
-extern unsigned long current_pwm_output;
+extern unsigned long active_duration_s;
+extern unsigned long time_remaining_s;
 
 
 static void clockAndpin_config(){
@@ -95,54 +97,57 @@ static void setup_comms(void){
 }
 
 void uart_command_handler(void) {
-    char* target_ptr = strstr(rx_buffer, "TARGET:");
-    if (target_ptr != NULL) {
-        int parsed_rpm = atoi(target_ptr + 7);
-        if (parsed_rpm >= 0 && parsed_rpm <= 4500) {
-            target_rpm = (unsigned int)parsed_rpm;
-        }
-    }
-    else if (strstr(rx_buffer, "PRESET1:") != NULL) {
-        char* preset_ptr = strstr(rx_buffer, "PRESET1:");
-        if (preset_ptr != NULL) {
-            unsigned int preset_rpm = atoi(preset_ptr + 8);
-            if (preset_rpm >= 0 && preset_rpm <= 4500) {
-                save_preset(1, preset_rpm, 60, 5000, 5000); // Example: 60s duration, 5s ramp up/down
-            }
-        }
+    extern volatile unsigned char is_running;
+    extern unsigned int profile_target;
+    extern unsigned int target_rpm;
+    extern unsigned long active_duration_s;
+    extern unsigned long time_remaining_s;
+
+    if (strstr(rx_buffer, "PRESET1:") != NULL) {
+        char* data_ptr = rx_buffer + 8;
+        char* rpm_str = strtok(data_ptr, ",");
+        char* dur_str = strtok(NULL, ",");
+        
+        unsigned int p_rpm = (unsigned int)atoi(rpm_str);
+        unsigned long p_dur = (dur_str != NULL) ? (unsigned long)atol(dur_str) : 60;
+        
+        save_preset(1, p_rpm, p_dur, 0, 0);
     }
     else if (strstr(rx_buffer, "PRESET2:") != NULL) {
-        char* preset_ptr = strstr(rx_buffer, "PRESET2:");
-        if (preset_ptr != NULL) {
-            unsigned int preset_rpm = atoi(preset_ptr + 8);
-            if (preset_rpm >= 0 && preset_rpm <= 4500) {
-                save_preset(2, preset_rpm, 300, 10000, 10000); // Example: 5min duration, 10s ramp up/down
-            }
-        }
+        char* data_ptr = rx_buffer + 8;
+        char* rpm_str = strtok(data_ptr, ",");
+        char* dur_str = strtok(NULL, ",");
+        
+        unsigned int p_rpm = (unsigned int)atoi(rpm_str);
+        unsigned long p_dur = (dur_str != NULL) ? (unsigned long)atol(dur_str) : 60;
+        
+        save_preset(2, p_rpm, p_dur, 0, 0);
     }
     else if (strstr(rx_buffer, "LOAD_PRESET1") != NULL) {
         struct Preset p = load_preset(1);
-        target_rpm = p.target_rpm;
+        profile_target = p.target_rpm;      // Staged target changes instantly
+        active_duration_s = p.duration_s;   // Staged duration changes instantly
+        // target_rpm stays at 0 Motor will not move.
     }
     else if (strstr(rx_buffer, "LOAD_PRESET2") != NULL) {
         struct Preset p = load_preset(2);
-        target_rpm = p.target_rpm;
-    }
-    else if (strstr(rx_buffer, "STOP") != NULL) {
-        target_rpm = 0;
-        current_pwm_output = 0;
+        profile_target = p.target_rpm;      // Staged target changes instantly
+        active_duration_s = p.duration_s;   // Staged duration changes instantly
+        // target_rpm stays at 0 Motor will not move.
     }
     else if (strstr(rx_buffer, "START") != NULL) {
-        // Optionally handle a start command
+        if (profile_target == 0) profile_target = 1000; 
+        if (active_duration_s == 0) active_duration_s = 60;
+
+        time_remaining_s = active_duration_s;
+        is_running = 1; // Arms the motor loop to start matching target_rpm to profile_target
     }
-    else if (strstr(rx_buffer, "STATUS") != NULL) {
-        // printf("Current RPM: %u\n", rpm);
-        // printf("Target RPM: %u\n", target_rpm);
-        // printf("Current PWM Output: %lu\n", current_pwm_output);
-    }
-    else if (strstr(rx_buffer, "RESET") != NULL) {
+
+    else if (strstr(rx_buffer, "STOP") != NULL || strstr(rx_buffer, "RESET") != NULL) {
+        is_running = 0;
         target_rpm = 0;
-        current_pwm_output = 0;
+        profile_target = 0;
+        time_remaining_s = 0;
     }
 
     rx_index = 0;
