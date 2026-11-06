@@ -3,14 +3,13 @@ import serial.tools.list_ports
 import numpy as np
 import matplotlib.pyplot as plt
 import matplotlib.animation as animation
-from matplotlib.widgets import Slider, Button
+from matplotlib.widgets import Slider, Button, TextBox
 import threading
 import time
 
-UART_PORT = 'COM6'  # Change to your port
+UART_PORT = 'COM7'  # Update to your serial port connection parameter
 UART_BAUD = 9600
 
-# Initialize Serial Connection
 try:
     ser = serial.Serial(UART_PORT, UART_BAUD, timeout=0.01)
     print(f"Connected to {UART_PORT} at {UART_BAUD} baud.")
@@ -18,17 +17,26 @@ except Exception as e:
     print(f"Error opening serial port: {e}")
     ser = None
 
-INIT_TARGET_RPM = 3000.0
+INIT_TARGET_RPM = 0.0  
 INIT_KP = 0.025
-INIT_INERTIA = 0.95
-INIT_DRAG = 0.05
-INIT_NOISE_AMP = 150.0
-INIT_ADJUSTMENT = 2.0
 
-# Shared state variables (updated by UART thread, read by Matplotlib)
+# Updated stage mapping for simple idle/running system
+STAGE_MAP = {
+    0: "IDLE / STANDBY", 
+    1: "RUNNING / COUNTDOWN ACTIVE"
+}
+
+
+preset_configs = {
+    1: {"rpm": 3000, "duration": 60},
+    2: {"rpm": 1500, "duration": 300}
+}
+
 latest_rpm = 0.0
 latest_pwm = 0.0
 latest_target = INIT_TARGET_RPM
+latest_stage = "IDLE / STANDBY"
+latest_time = 0
 global_time_step = 0
 data_lock = threading.Lock()
 
@@ -38,7 +46,7 @@ pwm_data = []
 target_data = []
 
 def uart_polling_thread():
-    global latest_rpm, latest_pwm, latest_target
+    global latest_rpm, latest_pwm, latest_target, latest_stage, latest_time
     buffer = ""
     while True:
         if ser and ser.is_open:
@@ -49,23 +57,25 @@ def uart_polling_thread():
                     while '\n' in buffer:
                         line, buffer = buffer.split('\n', 1)
                         line = line.strip()
-                        # Expected format from device, e.g., "RPM:3000,PWM:128,TARGET:3000"
                         if line.startswith("RPM:"):
                             parts = line.split(',')
                             vals = {}
                             for p in parts:
                                 if ':' in p:
                                     k, v = p.split(':', 1)
-                                    vals[k.strip()] = float(v.strip())
+                                    vals[k.strip()] = v.strip()
                             with data_lock:
-                                latest_rpm = vals.get("RPM", latest_rpm)
-                                latest_pwm = vals.get("PWM", latest_pwm)
-                                latest_target = vals.get("TARGET", latest_target)
+                                latest_rpm = float(vals.get("RPM", latest_rpm))
+                                latest_pwm = float(vals.get("PWM", latest_pwm))
+                                latest_target = float(vals.get("TRGT", latest_target))
+                                
+                                stage_idx = int(vals.get("STAGE", 0))
+                                latest_stage = STAGE_MAP.get(stage_idx, f"UNKNOWN ({stage_idx})")
+                                latest_time = int(vals.get("TIME", 0))
             except Exception as e:
                 print(f"UART read error: {e}")
         time.sleep(0.005)
 
-# Start UART background reader thread
 thread = threading.Thread(target=uart_polling_thread, daemon=True)
 thread.start()
 
@@ -73,13 +83,15 @@ def send_uart_command(cmd_str):
     if ser and ser.is_open:
         try:
             ser.write((cmd_str + '\n').encode('utf-8'))
+            time.sleep(0.02)  # Give the PIC's interrupt buffer space to parse strings safely
         except Exception as e:
             print(f"UART write error: {e}")
 
-fig = plt.figure(figsize=(12, 7.5))
-gs = fig.add_gridspec(2, 2, width_ratios=[3, 1], height_ratios=[1, 1])
-plt.subplots_adjust(bottom=0.28, right=0.95, wspace=0.25, hspace=0.2)
-fig.suptitle('Centrifuge Closed-Loop PWM Stabilization (UART Live)', fontsize=14, fontweight='bold')
+# Matplotlib GUI Layout Frame
+fig = plt.figure(figsize=(14, 8.5))
+gs = fig.add_gridspec(2, 2, width_ratios=[2.8, 1.2], height_ratios=[1, 1])
+plt.subplots_adjust(bottom=0.38, right=0.95, wspace=0.25, hspace=0.25)
+fig.suptitle('Centrifuge Profile & Preset Management Dashboard', fontsize=14, fontweight='bold')
 
 ax1 = fig.add_subplot(gs[0, 0])
 ax2 = fig.add_subplot(gs[1, 0], sharex=ax1)
@@ -88,48 +100,132 @@ ax3 = fig.add_subplot(gs[:, 1])
 ax3.axis('off')
 status_bg = ax3.patch
 status_bg.set_facecolor('#f7f9fa')
-text_title = ax3.text(0.05, 0.92, "SYSTEM MONITOR", fontsize=12, fontweight='bold', color='#2c3e50')
-text_target = ax3.text(0.05, 0.78, "", fontsize=11, color='firebrick', fontweight='semibold')
-text_actual = ax3.text(0.05, 0.64, "", fontsize=11, color='royalblue', fontweight='semibold')
-text_pwm = ax3.text(0.05, 0.50, "", fontsize=11, color='forestgreen', fontweight='semibold')
-text_kp_val = ax3.text(0.05, 0.36, "", fontsize=11, color='#8e44ad', fontweight='semibold')
-text_cap = ax3.text(0.05, 0.20, "", fontsize=11, color='#7f8c8d')
-
-ax_reset = plt.axes([0.78, 0.05, 0.15, 0.05])
-btn_reset = Button(ax_reset, 'Reset Simulator', color='#e74c3c', hovercolor='#c0392b')
-btn_reset.label.set_color('white')
-btn_reset.label.set_weight('bold')
+text_title = ax3.text(0.05, 0.94, "SYSTEM MONITOR", fontsize=12, fontweight='bold', color='#2c3e50')
+text_target = ax3.text(0.05, 0.82, "", fontsize=11, color='firebrick', fontweight='semibold')
+text_actual = ax3.text(0.05, 0.70, "", fontsize=11, color='royalblue', fontweight='semibold')
+text_pwm = ax3.text(0.05, 0.58, "", fontsize=11, color='forestgreen', fontweight='semibold')
+text_stage = ax3.text(0.05, 0.44, "", fontsize=11, color='#d35400', fontweight='bold')
+text_timer = ax3.text(0.05, 0.32, "", fontsize=11, color='#2c3e50', fontweight='bold')
+text_p1_state = ax3.text(0.05, 0.18, f"P1 State: {preset_configs[1]['rpm']} RPM | {preset_configs[1]['duration']}s", fontsize=10, color='#34495e')
+text_p2_state = ax3.text(0.05, 0.10, f"P2 State: {preset_configs[2]['rpm']} RPM | {preset_configs[2]['duration']}s", fontsize=10, color='#34495e')
 
 line_rpm, = ax1.plot([], [], label='Actual RPM', color='royalblue', lw=2)
-line_target, = ax1.plot([], [], label='Target RPM', color='firebrick', linestyle='--', lw=1.5)
+line_target, = ax1.plot([], [], label='Active Milestone Target', color='firebrick', linestyle='--', lw=1.5)
 ax1.set_ylabel('Speed (RPM)')
-ax1.set_ylim(0, INIT_TARGET_RPM * 1.5)
+ax1.set_ylim(0, 4500)
 ax1.grid(True, alpha=0.3)
 ax1.legend(loc='upper left')
 
-line_pwm, = ax2.plot([], [], label='PWM Output (0-255)', color='forestgreen', lw=2)
-ax2.set_ylabel('PWM Duty Cycle')
-ax2.set_xlabel('Time Steps')
+line_pwm, = ax2.plot([], [], label='PWM Duty (0-255)', color='forestgreen', lw=2)
+ax2.set_ylabel('PWM State')
+ax2.set_xlabel('Time Frames (Ticks)')
 ax2.set_ylim(-10, 270)
 ax2.grid(True, alpha=0.3)
 ax2.legend(loc='upper left')
 
-ax_target = plt.axes([0.12, 0.18, 0.58, 0.025])
-ax_kp = plt.axes([0.12, 0.13, 0.58, 0.025])
-ax_inertia = plt.axes([0.12, 0.08, 0.58, 0.025])
-ax_noise = plt.axes([0.12, 0.03, 0.58, 0.025])
-ax_adjustment = plt.axes([0.12, 0.00, 0.58, 0.025])
+# Action Layout Toggles
+ax_start = plt.axes([0.12, 0.28, 0.12, 0.04])
+btn_start = Button(ax_start, 'START RUN', color='#2ecc71', hovercolor='#27ae60')
+btn_start.label.set_color('white')
+btn_start.label.set_weight('bold')
 
-slider_target = Slider(ax_target, 'Target RPM', 500.0, 5000.0, valinit=INIT_TARGET_RPM, valfmt='%0.0f')
-slider_kp = Slider(ax_kp, 'Base Gain (Kp)', 0.005, 0.2, valinit=INIT_KP, valfmt='%0.3f')
-slider_inertia = Slider(ax_inertia, 'Inertia', 0.50, 0.99, valinit=INIT_INERTIA, valfmt='%0.2f')
-slider_noise = Slider(ax_noise, 'Noise Amp', 0.0, 400.0, valinit=INIT_NOISE_AMP, valfmt='%0.0f')
-slider_adjustment = Slider(ax_adjustment, 'Base Adjust Max', 0.0, 10.0, valinit=INIT_ADJUSTMENT, valfmt='%0.1f')
+ax_stop = plt.axes([0.26, 0.28, 0.12, 0.04])
+btn_stop = Button(ax_stop, 'STOP / RAMP DN', color='#e74c3c', hovercolor='#c0392b')
+btn_stop.label.set_color('white')
+btn_stop.label.set_weight('bold')
+
+ax_p1 = plt.axes([0.40, 0.28, 0.12, 0.04])
+btn_p1 = Button(ax_p1, 'RUN PRESET 1', color='#34495e', hovercolor='#2c3e50')
+btn_p1.label.set_color('white')
+
+ax_p2 = plt.axes([0.54, 0.28, 0.12, 0.04])
+btn_p2 = Button(ax_p2, 'RUN PRESET 2', color='#34495e', hovercolor='#2c3e50')
+btn_p2.label.set_color('white')
+
+ax_target_slider = plt.axes([0.12, 0.22, 0.54, 0.025])
+slider_target = Slider(ax_target_slider, 'Manual Trgt', 0.0, 4500.0, valinit=INIT_TARGET_RPM, valfmt='%0.0f RPM')
 
 def on_target_slider_changed(val):
     send_uart_command(f"TARGET:{slider_target.val:.0f}")
-
 slider_target.on_changed(on_target_slider_changed)
+
+# --- Configuration Forms Block ---
+ax_txt_p1_rpm = plt.axes([0.16, 0.12, 0.10, 0.035])
+txt_p1_rpm = TextBox(ax_txt_p1_rpm, 'P1 RPM ', initial=str(preset_configs[1]['rpm']))
+
+ax_txt_p1_dur = plt.axes([0.36, 0.12, 0.07, 0.035])
+txt_p1_dur = TextBox(ax_txt_p1_dur, 'Dur (s) ', initial=str(preset_configs[1]['duration']))
+
+ax_btn_save_p1 = plt.axes([0.45, 0.12, 0.08, 0.035])
+btn_save_p1 = Button(ax_btn_save_p1, 'Save P1', color='#9b59b6', hovercolor='#8e44ad')
+btn_save_p1.label.set_color('white')
+
+ax_txt_p2_rpm = plt.axes([0.16, 0.06, 0.10, 0.035])
+txt_p2_rpm = TextBox(ax_txt_p2_rpm, 'P2 RPM ', initial=str(preset_configs[2]['rpm']))
+
+ax_txt_p2_dur = plt.axes([0.36, 0.06, 0.07, 0.035])
+txt_p2_dur = TextBox(ax_txt_p2_dur, 'Dur (s) ', initial=str(preset_configs[2]['duration']))
+
+ax_btn_save_p2 = plt.axes([0.45, 0.06, 0.08, 0.035])
+btn_save_p2 = Button(ax_btn_save_p2, 'Save P2', color='#9b59b6', hovercolor='#8e44ad')
+btn_save_p2.label.set_color('white')
+
+# --- Event Execution Handlers ---
+def handle_start(event):
+    # Enforce active slider value down to hardware layer before initialization
+    send_uart_command(f"TARGET:{slider_target.val:.0f}")
+    print("Sending execution trigger command token...")
+    send_uart_command("START")
+
+def handle_stop(event):
+    print("Sending emergency profile abort token...")
+    send_uart_command("STOP")
+
+def handle_save_p1(event):
+    try:
+        rpm_val = int(txt_p1_rpm.text)
+        dur_val = int(txt_p1_dur.text)
+        preset_configs[1] = {"rpm": rpm_val, "duration": dur_val}
+        text_p1_state.set_text(f"P1 State: {rpm_val} RPM | {dur_val}s")
+        
+        # FIXED: Transmit both RPM and Duration together
+        send_uart_command(f"PRESET1:{rpm_val},{dur_val}")
+        print(f"Sent to PIC -> Preset 1: {rpm_val} RPM for {dur_val}s")
+    except ValueError:
+        print("Invalid entry formatting encountered in P1 configuration inputs.")
+
+def handle_save_p2(event):
+    try:
+        rpm_val = int(txt_p2_rpm.text)
+        dur_val = int(txt_p2_dur.text)
+        preset_configs[2] = {"rpm": rpm_val, "duration": dur_val}
+        text_p2_state.set_text(f"P2 State: {rpm_val} RPM | {dur_val}s")
+        
+        # FIXED: Transmit both RPM and Duration together
+        send_uart_command(f"PRESET2:{rpm_val},{dur_val}")
+        print(f"Sent to PIC -> Preset 2: {rpm_val} RPM for {dur_val}s")
+    except ValueError:
+        print("Invalid entry formatting encountered in P2 configuration inputs.")
+
+
+def handle_load_p1(event):
+    print("Loading Preset 1 Parameter Stack...")
+    send_uart_command("LOAD_PRESET1")
+    time.sleep(0.05)
+    # send_uart_command("START")  # Auto-kickstart profile run immediately upon loading
+
+def handle_load_p2(event):
+    print("Loading Preset 2 Parameter Stack...")
+    send_uart_command("LOAD_PRESET2")
+    time.sleep(0.05)
+    send_uart_command("START")
+
+btn_start.on_clicked(handle_start)
+btn_stop.on_clicked(handle_stop)
+btn_save_p1.on_clicked(handle_save_p1)
+btn_save_p2.on_clicked(handle_save_p2)
+btn_p1.on_clicked(handle_load_p1)
+btn_p2.on_clicked(handle_load_p2)
 
 def init():
     line_rpm.set_data([], [])
@@ -137,24 +233,14 @@ def init():
     line_pwm.set_data([], [])
     return line_rpm, line_target, line_pwm
 
-def reset_simulation(event):
-    global time_data, rpm_data, pwm_data, target_data, global_time_step
-    global_time_step = 0
-    time_data.clear()
-    rpm_data.clear()
-    pwm_data.clear()
-    target_data.clear()
-    send_uart_command("RESET")
-
-btn_reset.on_clicked(reset_simulation)
-
 def update(frame):
     global global_time_step
-
     with data_lock:
         curr_rpm = latest_rpm
         curr_pwm = latest_pwm
         curr_target = latest_target
+        curr_stage = latest_stage
+        curr_time_rem = latest_time
 
     global_time_step += 1
     time_data.append(global_time_step)
@@ -168,36 +254,21 @@ def update(frame):
         target_data.pop(0)
         pwm_data.pop(0)
 
-    if curr_target * 1.3 > ax1.get_ylim()[1]:
-        ax1.set_ylim(0, curr_target * 1.5)
-
     if len(time_data) > 0:
         line_rpm.set_data(time_data, rpm_data)
         line_target.set_data(time_data, target_data)
         line_pwm.set_data(time_data, pwm_data)
         ax1.set_xlim(min(time_data), max(100, max(time_data)))
 
-    # Calculate dynamic feedback display values
-    error = curr_target - curr_rpm
-    base_kp = slider_kp.val
-    base_cap = slider_adjustment.val
-    proximity_factor = np.clip(abs(error) / 300.0, 0.20, 1.0)
-    dynamic_kp = base_kp * proximity_factor
-    error_scaling_factor = 1.0 + (abs(error) / 500.0)
-    dynamic_cap = base_cap * error_scaling_factor
-
-    text_target.set_text(f"Target Speed:\n {curr_target:.0f} RPM")
-    text_actual.set_text(f"Current Speed:\n {curr_rpm:.1f} RPM")
-    text_pwm.set_text(f"PWM Duty Cycle:\n {curr_pwm:.1f} / 255")
-    text_kp_val.set_text(f"Active Gain (Kp):\n {dynamic_kp:.4f}\n(Base: {base_kp:.3f})")
-    text_cap.set_text(f"Dynamic Cap:\n ±{dynamic_cap:.2f} units\n(Base: {base_cap:.1f})")
-
-    return line_rpm, line_target, line_pwm, text_target, text_actual, text_pwm, text_kp_val, text_cap
-
+        text_target.set_text(f"Profile Peak Goal:\n {curr_target:.0f} RPM")
+        text_actual.set_text(f"Current Speed:\n {curr_rpm:.1f} RPM")
+        text_pwm.set_text(f"PWM Duty Cycle:\n {curr_pwm:.0f} / 255")
+        text_stage.set_text(f"STAGE STATUS:\n {curr_stage}")
+    text_timer.set_text(f"COUNTDOWN TIMER:\n {curr_time_rem} Seconds")
+    return (line_rpm, line_target, line_pwm, text_target, text_actual, text_pwm, text_stage, text_timer, text_p1_state, text_p2_state)
 ani = animation.FuncAnimation(
-    fig, update, init_func=init, blit=False, interval=20, cache_frame_data=False
+    fig, update, init_func=init, blit=False, interval=50, cache_frame_data=False
 )
 plt.show()
-
 if ser and ser.is_open:
     ser.close()

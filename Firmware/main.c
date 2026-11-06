@@ -1,13 +1,13 @@
+#include <xc.h>
 #include <stdio.h>
 #include <stdlib.h>
-#include <xc.h>
 #include <string.h>
 
 #include "include/config.h"
-#include "include/uart.h"
 #include "include/i2c.h"
 #include "include/i2c_OLED.h"
 #include "include/pwm.h"
+#include "include/uart.h"
 
 // CONFIG1
 #pragma config FOSC = INTOSC    // Oscillator Selection (INTOSC oscillator
@@ -38,15 +38,16 @@
 // Fan pulse counter
 unsigned int fan_pulse_count = 0;
 unsigned int rpm = 0;
-unsigned int target_rpm = 1000;
+unsigned int target_rpm = 0;
+unsigned int profile_target = 0;
 
 volatile unsigned char timer_100ms_ticks = 0;
-volatile unsigned char one_second_flag = 0;
-unsigned long lastUpdateTime = 0;
-const unsigned long updateInterval = 1000; // Update interval in milliseconds
+volatile unsigned char tach_flag = 0; 
 
-volatile char rx_char = 0;
-volatile int rx_flag = 0;
+// Streamlined Control Flags
+volatile unsigned char is_running = 0; // 0 = IDLE, 1 = RUNNING
+unsigned long active_duration_s = 60;
+unsigned long time_remaining_s = 0;
 
 void timer1_init(void) {
     // T1CON: Clock source Fosc/4 (1MHz), 1:2 Prescaler (500kHz ticker), Timer1 ON
@@ -54,7 +55,7 @@ void timer1_init(void) {
     
     // Load preload values for 100ms interval
     TMR1H = TMR1_PRELOAD_H;
-    TMR1L = 0xB0;
+    TMR1L = TMR1_PRELOAD_L;
     
     // Clear Timer1 Flag and Enable Timer1 Interrupt
     PIR1bits.TMR1IF = 0;
@@ -73,17 +74,19 @@ void __interrupt() ISR(void) {
     
     // Timer1 Interrupt (100ms Timebase)
     if (PIR1bits.TMR1IF) {
-        // Reload Timer1 immediately to maintain accurate timing
         TMR1H = TMR1_PRELOAD_H;
-        TMR1L = 0xB0; // Directly applying the low byte literal
+        TMR1L = TMR1_PRELOAD_L;
         
         timer_100ms_ticks++;
-        // if (timer_100ms_ticks >= 10) { // 100ms * 10 = 1 Second
-        one_second_flag = 1;       // Signal the main loop
-            // timer_100ms_ticks = 0;     // Reset tick counter
-        // }
+        tach_flag = 1;       
         
-        PIR1bits.TMR1IF = 0; // Clear Timer1 interrupt flag
+        if (timer_100ms_ticks >= 10) { 
+            timer_100ms_ticks = 0; 
+            if (is_running && time_remaining_s > 0) {
+                time_remaining_s--;
+            }
+        }
+        PIR1bits.TMR1IF = 0;
     }
 
     // UART RX Interrupt Handler
@@ -147,81 +150,68 @@ int main(){
     
 
     unsigned int final_count = 0;
-    target_rpm = 1000;
     unsigned int startup_timer = 0;
-    TMR0 = 0;
-    
+
     while(1) {
         if (command_ready) {
-            char* target_ptr = strstr(rx_buffer, "TARGET:");
-            if (target_ptr != NULL) {
-                int parsed_rpm = atoi(target_ptr + 7);
-                if (parsed_rpm >= 0 && parsed_rpm <= 4500) {
-                    target_rpm = (unsigned int)parsed_rpm;
-                }
-            }
-            else if (strstr(rx_buffer, "RESET") != NULL) {
-                target_rpm = 0;
-                current_pwm_output = 0;
-            }
-
-            rx_index = 0;
-            command_ready = 0;
+            uart_command_handler();
         }
         // Check if 1 second has elapsed
-        if (one_second_flag) {            
+        if (tach_flag) {            
             INTCONbits.GIE = 0;
             final_count = fan_pulse_count;
             fan_pulse_count = 0; // Reset counter for the next second
-            one_second_flag = 0; // Clear the flag
+            tach_flag = 0; // Clear the flag
             INTCONbits.GIE = 1;
 
             unsigned int instant_rpm = ((unsigned int)final_count * 300);
 
-            // 50 * 100ms = 5 seconds
-            if (startup_timer < 50) {
-                startup_timer++;
-                set_fan_speed(1000); 
-                rpm = instant_rpm;
-
-                extern unsigned long current_pwm_output;
-                current_pwm_output = 250000L;
-            } 
-            else {
+            if (is_running) {
+                target_rpm = profile_target; // Transfer the staged target to the live motor controller
+                
                 if (instant_rpm <= 9000) {
-                    // It's a realistic reading. Accept it.
                     if (rpm == 0 && instant_rpm > 0) {
-                        // First valid reading after startup, accept it directly
                         rpm = instant_rpm;
                     } else {
-                        // Smooth the RPM reading using a weighted average of the previous and current readings
-                        // Weighted average: 85% previous reading, 15% current reading
                         rpm = (unsigned int)(((unsigned long)rpm * 85 + (unsigned long)instant_rpm * 15) / 100);
                     }
-                }
                 smart_fan_control();
+                }
+
+                if (time_remaining_s == 0) {
+                    is_running = 0;
+                }
+            } 
+            else {
+                // Standby / Staged Mode
+                target_rpm = 0;
+                rpm = 0;
+                startup_timer = 0; 
+                set_fan_speed(0);
+                
+                extern unsigned long current_pwm_output;
+                current_pwm_output = 0; 
             }
 
             static unsigned char oled_divider = 0;
             oled_divider++;
-            if (oled_divider >= 10) {
+            if (oled_divider >= 10) { 
                 oled_divider = 0;
                     
-                // If current rpm is in close range, turn on buzzer
-                if (rpm >= (target_rpm - 50) && rpm <= (target_rpm + 50)) {
-                    LATA |= (1<<1);
+                if (rpm >= (target_rpm - 50) && rpm <= (target_rpm + 50) && target_rpm > 0) {
+                    LATA |= (1<<1); 
                 } else {
                     LATA &= ~(1<<1);
                 }
                 
-                // Scale down internal long values
                 unsigned long raw_pwm_copy = current_pwm_output;
-                unsigned int scaled_pwm_display = (unsigned int)(raw_pwm_copy / 1000L); 
+                unsigned int scaled_pwm_display = (unsigned int)(raw_pwm_copy / 3921L); 
                 if (scaled_pwm_display > 255) scaled_pwm_display = 255;
                 
-                printf("RPM:%u,PWM:%u,TARGET:%u\r\n", rpm, scaled_pwm_display, target_rpm);
+                printf("RPM:%u,PWM:%u,TRGT:%u,STAGE:%d,TIME:%lu\r\n", 
+                        rpm, scaled_pwm_display, profile_target, (int)is_running, time_remaining_s);
                 
-                display_RPM_Display(OLED_ADDR, target_rpm, rpm);
+                display_RPM_Display(OLED_ADDR, profile_target, rpm);
             }
         }
     }

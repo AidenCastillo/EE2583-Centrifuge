@@ -1,5 +1,9 @@
 #include <xc.h>
 
+#include <string.h>
+
+#include "preset.h"
+
 /*Serial Configuration*/
 #define BAUD 9600   //Bits per second transfer rate
 #define FOSC 4000000L   //Frequency Oscillator
@@ -14,11 +18,16 @@ typedef enum {
     UART_STATE_READ_NUM
 } UartState_t;
 
-volatile UartState_t uart_state = UART_STATE_WAIT_CMD;
 #define RX_BUFFER_SIZE 48
 char rx_buffer[RX_BUFFER_SIZE];
 volatile uint8_t rx_index = 0;
 volatile uint8_t command_ready = 0;
+
+extern volatile unsigned char is_running;
+extern unsigned int profile_target;
+extern unsigned int target_rpm;
+extern unsigned long active_duration_s;
+extern unsigned long time_remaining_s;
 
 
 static void clockAndpin_config(){
@@ -85,6 +94,64 @@ static void setup_comms(void){
     RCSTAbits.CREN = 1;  // Enable continuous receive
     PIR1bits.RCIF = 0;   // Clear receive flag
     PIE1bits.RCIE = 1;   // Enable RX interrupts
+}
+
+void uart_command_handler(void) {
+    extern volatile unsigned char is_running;
+    extern unsigned int profile_target;
+    extern unsigned int target_rpm;
+    extern unsigned long active_duration_s;
+    extern unsigned long time_remaining_s;
+
+    if (strstr(rx_buffer, "PRESET1:") != NULL) {
+        char* data_ptr = rx_buffer + 8;
+        char* rpm_str = strtok(data_ptr, ",");
+        char* dur_str = strtok(NULL, ",");
+        
+        unsigned int p_rpm = (unsigned int)atoi(rpm_str);
+        unsigned long p_dur = (dur_str != NULL) ? (unsigned long)atol(dur_str) : 60;
+        
+        save_preset(1, p_rpm, p_dur, 0, 0);
+    }
+    else if (strstr(rx_buffer, "PRESET2:") != NULL) {
+        char* data_ptr = rx_buffer + 8;
+        char* rpm_str = strtok(data_ptr, ",");
+        char* dur_str = strtok(NULL, ",");
+        
+        unsigned int p_rpm = (unsigned int)atoi(rpm_str);
+        unsigned long p_dur = (dur_str != NULL) ? (unsigned long)atol(dur_str) : 60;
+        
+        save_preset(2, p_rpm, p_dur, 0, 0);
+    }
+    else if (strstr(rx_buffer, "LOAD_PRESET1") != NULL) {
+        struct Preset p = load_preset(1);
+        profile_target = p.target_rpm;      // Staged target changes instantly
+        active_duration_s = p.duration_s;   // Staged duration changes instantly
+        // target_rpm stays at 0 Motor will not move.
+    }
+    else if (strstr(rx_buffer, "LOAD_PRESET2") != NULL) {
+        struct Preset p = load_preset(2);
+        profile_target = p.target_rpm;      // Staged target changes instantly
+        active_duration_s = p.duration_s;   // Staged duration changes instantly
+        // target_rpm stays at 0 Motor will not move.
+    }
+    else if (strstr(rx_buffer, "START") != NULL) {
+        if (profile_target == 0) profile_target = 1000; 
+        if (active_duration_s == 0) active_duration_s = 60;
+
+        time_remaining_s = active_duration_s;
+        is_running = 1; // Arms the motor loop to start matching target_rpm to profile_target
+    }
+
+    else if (strstr(rx_buffer, "STOP") != NULL || strstr(rx_buffer, "RESET") != NULL) {
+        is_running = 0;
+        target_rpm = 0;
+        profile_target = 0;
+        time_remaining_s = 0;
+    }
+
+    rx_index = 0;
+    command_ready = 0;
 }
 
 void putch(char byte)
