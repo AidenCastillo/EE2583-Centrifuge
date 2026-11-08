@@ -69,7 +69,11 @@ void __interrupt() ISR(void) {
             fan_pulse_count++;
             IOCAFbits.IOCAF5 = 0; // Clear individual pin flag
         }
-        encoder_isr();
+      // Handle encoder only when an encoder pin has a pending flag.
+      if ((IOCAF & (1 << 4)) != 0 ||
+          (IOCBF & (1 << 5)) != 0) {
+          encoder_isr();
+      }
     }
     
     // Timer1 Interrupt (100ms Timebase)
