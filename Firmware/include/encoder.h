@@ -11,8 +11,10 @@ extern unsigned int target_rpm;
 #define ENCODER_DIRECTION       -1  // Use -1 to reverse knob direction
 #define ENCODER_EDGES_PER_CLICK 4  // Use 2 if two detents give one change
 
-// The ISR collects clicks; the main loop collects and clears this total.
-static volatile signed char encoder_pending = 0;
+// Only the ISR changes this counter.
+static volatile unsigned char encoder_count = 0;
+// Only the main loop changes this saved reading.
+static unsigned char encoder_last_count = 0;
 static unsigned char encoder_previous = 0;
 static signed char encoder_partial = 0;
 
@@ -59,11 +61,6 @@ static void encoder_isr(void) {
     unsigned char previous;
     unsigned char current;
 
-    // A tach-only interrupt needs no encoder work.
-    if ((IOCAF & (1 << 4)) == 0 && (IOCBF & (1 << 5)) == 0) {
-        return;
-    }
-
     // Clear only our flags, then sample the two signals.
     IOCAF &= ~(1 << 4);
     IOCBF &= ~(1 << 5);
@@ -96,48 +93,46 @@ static void encoder_isr(void) {
 
     // Opposite transitions cancel, helping reject ordinary contact bounce.
     if (encoder_partial >= ENCODER_EDGES_PER_CLICK) {
-        if (encoder_pending < 100) {
-            encoder_pending++;
-        }
-        encoder_partial = 0;
-    } else if (encoder_partial <= -ENCODER_EDGES_PER_CLICK) {
-        if (encoder_pending > -100) {
-            encoder_pending--;
-        }
-        encoder_partial = 0;
-    }
+   		 encoder_count++;
+    	 encoder_partial = 0;
+	} 
+
+	else if (encoder_partial <= -ENCODER_EDGES_PER_CLICK) {
+   		 encoder_count--;
+   		 encoder_partial = 0;
+	}
 }
-
-// Call in the main loop, outside the once-per-second block.
+// Call every main-loop pass, outside the once-per-second block.
 static void encoder_update(void) {
-
-    if(encoder_pending == 0){
-        return; 
-    }
-    unsigned char interrupts_enabled = INTCONbits.GIE;
-    signed char clicks;
-    long rpm_change;
+    unsigned char current_count;
+    int clicks;
     long next_target;
 
-    // Briefly prevent an ISR from adding a click between copying and clearing.
-    INTCONbits.GIE = 0;
-    clicks = encoder_pending;
-    encoder_pending = 0;
-    INTCONbits.GIE = interrupts_enabled;
+    // Take one snapshot. Interrupts remain enabled.
+    current_count = encoder_count;
 
-    // Leave UART targets alone when the knob is idle.
+    clicks = (int)current_count - (int)encoder_last_count;
+    encoder_last_count = current_count;
+
+    // Correct for the counter wrapping between 255 and 0.
+    if (clicks > 127) {
+        clicks -= 256;
+    } else if (clicks < -128) {
+        clicks += 256;
+    }
+
+    // Leave UART targets alone when there is no movement.
     if (clicks == 0) {
         return;
     }
 
-    rpm_change = (long)clicks * ENCODER_RPM_STEP;
-    rpm_change = rpm_change * ENCODER_DIRECTION;
-    next_target = (long)target_rpm + rpm_change;
+    next_target = (long)target_rpm
+                + (long)clicks * ENCODER_RPM_STEP
+                              * ENCODER_DIRECTION;
 
     if (next_target < 0) {
         next_target = 0;
-    }
-    if (next_target > ENCODER_MAX_RPM) {
+    } else if (next_target > ENCODER_MAX_RPM) {
         next_target = ENCODER_MAX_RPM;
     }
 
