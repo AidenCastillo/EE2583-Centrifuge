@@ -6,10 +6,15 @@ Add a physical RPM adjustment knob to the existing fan controller. The encoder
 updates the same target_rpm variable used by the UART commands. The existing
 controller still measures RPM and decides how much PWM to apply.
 
-This work is on feature/rotary-encoder. It has not yet been merged with the new
-PID/tach controller on:
-4-implement-adjustment-and-kp-value-smart-adjustments-in-c
-It was built to work nicely with it, but hasnt been merged & tested yet. 
+This branch now includes the updated speed controller after rebasing
+onto origin/feature/rotary-encoder.
+
+The previous encoder version was bench tested with UART successfully.
+The latest encoder handoff changes built successfully with XC8 before
+the rebase. The latest changes move the encoder flag check into main.c's ISR and
+replace the encoder copy-and-clear method with a running counter.
+This version builds successfully with XC8 but has not yet been bench tested.
+
 
 Wiring Update
 ------
@@ -44,16 +49,7 @@ On the tested wiring, clockwise increases the target and counterclockwise
 reduces it. The target is limited to 0-4500 RPM. Direction can be reversed by
 changing ENCODER_DIRECTION between 1 and -1.
 
-encoder_read() reads CLK and DT and identifies one of four signal states.
-encoder_init() configures the pins and rising/falling edge interrupts. It is
-called once, after clockAndpin_config(), before global interrupts are enabled.
-encoder_isr() checks forward and reverse transitions using explicit if/else
-conditions. Opposite transitions cancel ordinary contact bounce. A transition
-where both bits changed discards the unfinished click. Completed clicks are
-stored in a signed pending count, bounded to +/-100 to avoid overflow.
-encoder_update() copies and clears pending clicks with interrupts briefly off,
-restores the previous interrupt-enable state, and applies the RPM adjustment.
-It does not write PWM registers or print from the interrupt routine.
+
 
 Changes to main.c
 -----------------
