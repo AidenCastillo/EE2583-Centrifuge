@@ -20,7 +20,11 @@ Wiring Update
 ------
 Encoder CLK -> RA4
 Encoder DT  -> RB5
+<<<<<<< HEAD
 Encoder SW  -> RC0 (configured as an active-low confirm button input)
+=======
+Encoder SW  -> RC0 (configured as an input; no button action yet)
+>>>>>>> c2b2afd58ada6355de3b7dacadbd096c029e39ce
 Encoder +   -> PIC VDD
 Encoder GND -> common ground
 
@@ -65,6 +69,7 @@ Changes to main.c
 
 Working alongside UART and future input modules
 ----------------------------------------------
+<<<<<<< HEAD
 The encoder maintains a pending `encoder_target_rpm` setting. Turning the dial
 changes that setting and shows a temporary encoder-setting screen. Pressing
 the encoder switch on RC0 confirms the setting by copying it to the live
@@ -75,6 +80,10 @@ UART profiles remain independent of encoder confirmation. `LOAD_PRESET1` and
 `LOAD_PRESET2` stage the profile, while `START` copies the staged profile to
 both targets and starts the motor. Encoder turns do not change the live target
 until the switch is pressed.
+=======
+The encoder adjusts the current shared target; it does not keep a separate RPM
+setting. With no pending clicks, it leaves target_rpm untouched.
+>>>>>>> c2b2afd58ada6355de3b7dacadbd096c029e39ce
 
 When a UART command and knob movement are pending in the same main-loop pass,
 UART is processed first and the knob adjustment is applied afterward.
@@ -105,3 +114,8 @@ Other working baseline changes carried on this branch/
 Validation 
 -------------------------------
 Tested working in conjunction with the UART interface. Both control mechanisms work nicely with teh target rpm value. 
+<<<<<<< HEAD
+=======
+
+
+>>>>>>> c2b2afd58ada6355de3b7dacadbd096c029e39ce
