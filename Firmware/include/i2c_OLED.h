@@ -244,13 +244,22 @@ void OLED_Clear(unsigned char Slave) {
         i2c_Stop();
     }
 }
-
-void display_RPM_Display(unsigned char Slave, unsigned int target, unsigned int current) {
+void display_RPM_Display(unsigned char Slave,
+                         unsigned int target,
+                         unsigned int current) {
     char buffer[22];
-    
-    unsigned int raw_hardware_duty = (CCPR2L << 2) | ((CCP2CON >> 4) & 0x03);
-    
-    unsigned int duty_percent = (raw_hardware_duty / 10); 
+
+    unsigned int raw_hardware_duty =
+        (CCPR2L << 2) | ((CCP2CON >> 4) & 0x03);
+
+    unsigned int fan_duty = raw_hardware_duty;
+
+#if FAN_PWM_INVERTED
+    fan_duty = 1000U - raw_hardware_duty;
+#endif
+
+    unsigned int duty_percent = fan_duty / 10U;
+
 
     I2C_OLED_Pos(Slave, 2, 0);
     sprintf(buffer, "TARGET:  %4d RPM", target);
@@ -263,6 +272,23 @@ void display_RPM_Display(unsigned char Slave, unsigned int target, unsigned int 
     I2C_OLED_Pos(Slave, 6, 0);
     sprintf(buffer, "DRIVE:   %3d%%    ", duty_percent);
     OLED_PrintString(Slave, buffer);
+}
+
+void display_Encoder_Setting(unsigned char Slave,
+                             unsigned int encoder_target,
+                             unsigned int current_target) {
+    char buffer[22];
+
+    I2C_OLED_Pos(Slave, 2, 0);
+    sprintf(buffer, "SET:     %4d RPM", encoder_target);
+    OLED_PrintString(Slave, buffer);
+
+    I2C_OLED_Pos(Slave, 4, 0);
+    sprintf(buffer, "CURRENT: %4d RPM", current_target);
+    OLED_PrintString(Slave, buffer);
+
+    I2C_OLED_Pos(Slave, 6, 0);
+    OLED_PrintString(Slave, "PRESS TO CONFIRM ");
 }
 
 #endif

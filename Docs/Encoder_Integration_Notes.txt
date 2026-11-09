@@ -1,0 +1,117 @@
+ROTARY ENCODER INTEGRATION AND FAN PWM CONFIGURATION
+
+TASK
+-------
+Add a physical RPM adjustment knob to the existing fan controller. The encoder
+updates the same target_rpm variable used by the UART commands. The existing
+controller still measures RPM and decides how much PWM to apply.
+
+This branch now includes the updated speed controller after rebasing
+onto origin/feature/rotary-encoder.
+
+The previous encoder version was bench tested with UART successfully.
+The latest encoder handoff changes built successfully with XC8 before
+the rebase. The latest changes move the encoder flag check into main.c's ISR and
+replace the encoder copy-and-clear method with a running counter.
+This version builds successfully with XC8 but has not yet been bench tested.
+
+
+Wiring Update
+------
+Encoder CLK -> RA4
+Encoder DT  -> RB5
+Encoder SW  -> RC0 (configured as an active-low confirm button input)
+Encoder +   -> PIC VDD
+Encoder GND -> common ground
+
+Existing connections remain:
+Fan tach -> RA5
+Fan PWM transistor base resistor -> RC3     | OR fan pwm directly. Change value of FAN_PWM_INVERTED in config.h to 1 for transistor base, and 0 for raw fan input. 
+OLED SDA -> RB4; SCL -> RB6
+UART TX -> RC4; RX -> RC5
+E-brake input -> RB7
+
+The encoder signal lines need pull-ups, normally provided by the module.
+Confirm that the module has reliable power, ground, and header connections.
+A loose wire caused severe erratic readings during testing; reseating it resolved
+that behavior.
+
+Encoder behavior and configuration
+----------------------------------
+Firmware/include/encoder.h contains these settings:
+
+ENCODER_RPM_STEP        100
+ENCODER_MAX_RPM         4500
+ENCODER_DIRECTION       -1
+ENCODER_EDGES_PER_CLICK 4
+
+On the tested wiring, clockwise increases the target and counterclockwise
+reduces it. The target is limited to 0-4500 RPM. Direction can be reversed by
+changing ENCODER_DIRECTION between 1 and -1.
+
+
+
+Changes to main.c
+-----------------
+- Include include/encoder.h.
+- Call clockAndpin_config() once, followed by encoder_init().
+- Keep the RA5 tach handler in the existing IOC interrupt branch and add
+  encoder_isr() to that branch.
+- Remove the old assignment to INTCONbits.IOCIF. Individual IOC flags are
+  cleared by their respective handlers.
+- Call encoder_update() after UART command processing and before the existing
+  once-per-second control/display block.
+- Keep the Timer1 and UART interrupt handlers.
+
+Working alongside UART and future input modules
+----------------------------------------------
+<<<<<<< HEAD
+The encoder maintains a pending `encoder_target_rpm` setting. Turning the dial
+changes that setting and shows a temporary encoder-setting screen. Pressing
+the encoder switch on RC0 confirms the setting by copying it to the live
+`target_rpm` controller target. The switch is active-low with the RC0 weak
+pull-up enabled and is sampled with debounce.
+
+UART profiles remain independent of encoder confirmation. `LOAD_PRESET1` and
+`LOAD_PRESET2` stage the profile, while `START` copies the staged profile to
+both targets and starts the motor. Encoder turns do not change the live target
+until the switch is pressed.
+=======
+The encoder adjusts the current shared target; it does not keep a separate RPM
+setting. With no pending clicks, it leaves target_rpm untouched.
+>>>>>>> c2b2afd58ada6355de3b7dacadbd096c029e39ce
+
+When a UART command and knob movement are pending in the same main-loop pass,
+UART is processed first and the knob adjustment is applied afterward.
+
+Configurable PWM inversion
+--------------------------
+Firmware/include/config.h now selects the wiring polarity:
+
+#define FAN_PWM_INVERTED 1
+
+1 = NPN transistor interface. The transistor inverts the PIC signal.
+0 = direct PIC PWM signal polarity.
+
+
+In pwm.h, set_fan_speed() limits the requested duty, then conditionally applies:
+
+    duty_cycle = PWM_freq - duty_cycle;
+
+The rest of the controller continues to request normal fan duty: larger values
+mean more requested drive. No need for any more inversion, except in some of the text data. 
+
+Other working baseline changes carried on this branch/
+
+- ANSELB changed from 0x70 to 0x00 so the relevant Port B inputs, including
+  OLED SDA, operate digitally.
+
+
+Validation 
+-------------------------------
+Tested working in conjunction with the UART interface. Both control mechanisms work nicely with teh target rpm value. 
+<<<<<<< HEAD
+=======
+
+
+>>>>>>> c2b2afd58ada6355de3b7dacadbd096c029e39ce
