@@ -102,8 +102,18 @@ void uart_command_handler(void) {
     extern unsigned int target_rpm;
     extern unsigned long active_duration_s;
     extern unsigned long time_remaining_s;
+    extern unsigned int encoder_target_rpm;
+    unsigned long requested_target;
 
-    if (strstr(rx_buffer, "PRESET1:") != NULL) {
+    if (strstr(rx_buffer, "TARGET:") != NULL) {
+        requested_target = (unsigned long)atol(rx_buffer + 7);
+        if (requested_target > 4500UL) requested_target = 4500UL;
+
+        profile_target = (unsigned int)requested_target;
+        target_rpm = (unsigned int)requested_target;
+        encoder_target_rpm = (unsigned int)requested_target;
+    }
+    else if (strstr(rx_buffer, "PRESET1:") != NULL) {
         char* data_ptr = rx_buffer + 8;
         char* rpm_str = strtok(data_ptr, ",");
         char* dur_str = strtok(NULL, ",");
@@ -126,26 +136,31 @@ void uart_command_handler(void) {
     else if (strstr(rx_buffer, "LOAD_PRESET1") != NULL) {
         struct Preset p = load_preset(1);
         profile_target = p.target_rpm;      // Staged target changes instantly
+        encoder_target_rpm = p.target_rpm;
         active_duration_s = p.duration_s;   // Staged duration changes instantly
-        // target_rpm stays at 0 Motor will not move.
+        // The live target is unchanged until START.
     }
     else if (strstr(rx_buffer, "LOAD_PRESET2") != NULL) {
         struct Preset p = load_preset(2);
         profile_target = p.target_rpm;      // Staged target changes instantly
+        encoder_target_rpm = p.target_rpm;
         active_duration_s = p.duration_s;   // Staged duration changes instantly
-        // target_rpm stays at 0 Motor will not move.
+        // The live target is unchanged until START.
     }
     else if (strstr(rx_buffer, "START") != NULL) {
         if (profile_target == 0) profile_target = 1000; 
         if (active_duration_s == 0) active_duration_s = 60;
 
         time_remaining_s = active_duration_s;
-        is_running = 1; // Arms the motor loop to start matching target_rpm to profile_target
+        target_rpm = profile_target;
+        encoder_target_rpm = profile_target;
+        is_running = 1; // Arms the motor loop using the staged profile target
     }
 
     else if (strstr(rx_buffer, "STOP") != NULL || strstr(rx_buffer, "RESET") != NULL) {
         is_running = 0;
         target_rpm = 0;
+        encoder_target_rpm = 0;
         profile_target = 0;
         time_remaining_s = 0;
     }

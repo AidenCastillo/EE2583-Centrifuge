@@ -37,10 +37,13 @@
 #define TMR1_PRELOAD_L 0xB0
 
 // Fan pulse counter
-unsigned int fan_pulse_count = 0;
+volatile unsigned int fan_pulse_count = 0;
 unsigned int rpm = 0;
 unsigned int target_rpm = 0;
+unsigned int encoder_target_rpm = 0;
 unsigned int profile_target = 0;
+#define ENCODER_DISPLAY_HOLD_TICKS 30
+unsigned char encoder_display_hold_ticks = 0;
 
 volatile unsigned char timer_100ms_ticks = 0;
 volatile unsigned char tach_flag = 0; 
@@ -66,15 +69,22 @@ void timer1_init(void) {
 void __interrupt() ISR(void) {
     // External INT Pin Interrupt (Fan Pulses)
     if (INTCONbits.IOCIF) {
-        if (IOCAFbits.IOCAF5) { // Check if RA5 specifically triggered it
+        unsigned char port_a_ioc_flags = IOCAF;
+        unsigned char port_b_ioc_flags = IOCBF;
+
+        if (port_a_ioc_flags & (1 << 5)) { // Check if RA5 specifically triggered it
             fan_pulse_count++;
             IOCAFbits.IOCAF5 = 0; // Clear individual pin flag
         }
       // Handle encoder only when an encoder pin has a pending flag.
-      if ((IOCAF & (1 << 4)) != 0 ||
-          (IOCBF & (1 << 5)) != 0) {
+      if ((port_a_ioc_flags & (1 << 4)) != 0 ||
+          (port_b_ioc_flags & (1 << 5)) != 0) {
           encoder_isr();
       }
+
+      // IOCIF is shared by all IOC pins and must be cleared after their
+      // individual flags have been handled.
+      INTCONbits.IOCIF = 0;
     }
     
     // Timer1 Interrupt (100ms Timebase)
@@ -163,6 +173,26 @@ int main(){
         if (command_ready) {
             uart_command_handler();
         }
+
+        if (encoder_update() != 0) {
+            display_Encoder_Setting(OLED_ADDR, encoder_target_rpm, target_rpm);
+            encoder_display_hold_ticks = ENCODER_DISPLAY_HOLD_TICKS;
+        }
+
+        if (encoder_confirm_pressed()) {
+            target_rpm = encoder_target_rpm;
+            if (encoder_display_hold_ticks == 0 && !is_running) {
+                profile_target = encoder_target_rpm;
+                if (active_duration_s == 0) {
+                    active_duration_s = 60;
+                }
+                time_remaining_s = active_duration_s;
+                is_running = 1;
+            } else {
+                encoder_display_hold_ticks = 0;
+            }
+            display_RPM_Display(OLED_ADDR, target_rpm, rpm);
+        }
         // Check if 1 second has elapsed
         if (tach_flag) {            
             INTCONbits.GIE = 0;
@@ -171,11 +201,13 @@ int main(){
             tach_flag = 0; // Clear the flag
             INTCONbits.GIE = 1;
 
+            if (encoder_display_hold_ticks > 0) {
+                encoder_display_hold_ticks--;
+            }
+
             unsigned int instant_rpm = ((unsigned int)final_count * 300);
 
             if (is_running) {
-                target_rpm = profile_target; // Transfer the staged target to the live motor controller
-                
                 if (instant_rpm <= 9000) {
                     if (rpm == 0 && instant_rpm > 0) {
                         rpm = instant_rpm;
@@ -191,7 +223,6 @@ int main(){
             } 
             else {
                 // Standby / Staged Mode
-                target_rpm = 0;
                 rpm = 0;
                 startup_timer = 0; 
                 set_fan_speed(0);
@@ -200,25 +231,28 @@ int main(){
                 current_pwm_output = 0; 
             }
 
-            static unsigned char oled_divider = 0;
-            oled_divider++;
-            if (oled_divider >= 10) { 
-                oled_divider = 0;
+            if (encoder_display_hold_ticks == 0) {
+                static unsigned char oled_divider = 0;
+                oled_divider++;
+                if (oled_divider >= 10) {
+                    oled_divider = 0;
                     
-                if (rpm >= (target_rpm - 50) && rpm <= (target_rpm + 50) && target_rpm > 0) {
-                    LATA |= (1<<1); 
-                } else {
-                    LATA &= ~(1<<1);
+                    if (rpm >= (target_rpm - 50) && rpm <= (target_rpm + 50) && target_rpm > 0) {
+                        LATA |= (1<<1);
+                    } else {
+                        LATA &= ~(1<<1);
+                    }
+                
+                    unsigned long raw_pwm_copy = current_pwm_output;
+                    unsigned int scaled_pwm_display = (unsigned int)(raw_pwm_copy / 3921L);
+                    if (scaled_pwm_display > 255) scaled_pwm_display = 255;
+                
+                    printf("RPM:%u,PWM:%u,TRGT:%u,ENC:%u,STAGE:%d,TIME:%lu\r\n",
+                            rpm, scaled_pwm_display, target_rpm, encoder_target_rpm,
+                            (int)is_running, time_remaining_s);
+                
+                    display_RPM_Display(OLED_ADDR, target_rpm, rpm);
                 }
-                
-                unsigned long raw_pwm_copy = current_pwm_output;
-                unsigned int scaled_pwm_display = (unsigned int)(raw_pwm_copy / 3921L); 
-                if (scaled_pwm_display > 255) scaled_pwm_display = 255;
-                
-                printf("RPM:%u,PWM:%u,TRGT:%u,STAGE:%d,TIME:%lu\r\n", 
-                        rpm, scaled_pwm_display, profile_target, (int)is_running, time_remaining_s);
-                
-                display_RPM_Display(OLED_ADDR, profile_target, rpm);
             }
         }
     }

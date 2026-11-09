@@ -274,4 +274,21 @@ void display_RPM_Display(unsigned char Slave,
     OLED_PrintString(Slave, buffer);
 }
 
+void display_Encoder_Setting(unsigned char Slave,
+                             unsigned int encoder_target,
+                             unsigned int current_target) {
+    char buffer[22];
+
+    I2C_OLED_Pos(Slave, 2, 0);
+    sprintf(buffer, "SET:     %4d RPM", encoder_target);
+    OLED_PrintString(Slave, buffer);
+
+    I2C_OLED_Pos(Slave, 4, 0);
+    sprintf(buffer, "CURRENT: %4d RPM", current_target);
+    OLED_PrintString(Slave, buffer);
+
+    I2C_OLED_Pos(Slave, 6, 0);
+    OLED_PrintString(Slave, "PRESS TO CONFIRM ");
+}
+
 #endif

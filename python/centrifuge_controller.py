@@ -7,7 +7,7 @@ from matplotlib.widgets import Slider, Button, TextBox
 import threading
 import time
 
-UART_PORT = 'COM7'  # Update to your serial port connection parameter
+UART_PORT = 'COM6'  # Update to your serial port connection parameter
 UART_BAUD = 9600
 
 try:
@@ -35,6 +35,7 @@ preset_configs = {
 latest_rpm = 0.0
 latest_pwm = 0.0
 latest_target = INIT_TARGET_RPM
+latest_encoder_target = INIT_TARGET_RPM
 latest_stage = "IDLE / STANDBY"
 latest_time = 0
 global_time_step = 0
@@ -46,7 +47,7 @@ pwm_data = []
 target_data = []
 
 def uart_polling_thread():
-    global latest_rpm, latest_pwm, latest_target, latest_stage, latest_time
+    global latest_rpm, latest_pwm, latest_target, latest_encoder_target, latest_stage, latest_time
     buffer = ""
     while True:
         if ser and ser.is_open:
@@ -68,6 +69,7 @@ def uart_polling_thread():
                                 latest_rpm = float(vals.get("RPM", latest_rpm))
                                 latest_pwm = float(vals.get("PWM", latest_pwm))
                                 latest_target = float(vals.get("TRGT", latest_target))
+                                latest_encoder_target = float(vals.get("ENC", latest_encoder_target))
                                 
                                 stage_idx = int(vals.get("STAGE", 0))
                                 latest_stage = STAGE_MAP.get(stage_idx, f"UNKNOWN ({stage_idx})")
@@ -101,11 +103,12 @@ ax3.axis('off')
 status_bg = ax3.patch
 status_bg.set_facecolor('#f7f9fa')
 text_title = ax3.text(0.05, 0.94, "SYSTEM MONITOR", fontsize=12, fontweight='bold', color='#2c3e50')
-text_target = ax3.text(0.05, 0.82, "", fontsize=11, color='firebrick', fontweight='semibold')
-text_actual = ax3.text(0.05, 0.70, "", fontsize=11, color='royalblue', fontweight='semibold')
-text_pwm = ax3.text(0.05, 0.58, "", fontsize=11, color='forestgreen', fontweight='semibold')
-text_stage = ax3.text(0.05, 0.44, "", fontsize=11, color='#d35400', fontweight='bold')
-text_timer = ax3.text(0.05, 0.32, "", fontsize=11, color='#2c3e50', fontweight='bold')
+text_target = ax3.text(0.05, 0.88, "", fontsize=11, color='firebrick', fontweight='semibold')
+text_encoder_target = ax3.text(0.05, 0.80, "", fontsize=11, color='darkviolet', fontweight='semibold')
+text_actual = ax3.text(0.05, 0.68, "", fontsize=11, color='royalblue', fontweight='semibold')
+text_pwm = ax3.text(0.05, 0.56, "", fontsize=11, color='forestgreen', fontweight='semibold')
+text_stage = ax3.text(0.05, 0.42, "", fontsize=11, color='#d35400', fontweight='bold')
+text_timer = ax3.text(0.05, 0.30, "", fontsize=11, color='#2c3e50', fontweight='bold')
 text_p1_state = ax3.text(0.05, 0.18, f"P1 State: {preset_configs[1]['rpm']} RPM | {preset_configs[1]['duration']}s", fontsize=10, color='#34495e')
 text_p2_state = ax3.text(0.05, 0.10, f"P2 State: {preset_configs[2]['rpm']} RPM | {preset_configs[2]['duration']}s", fontsize=10, color='#34495e')
 
@@ -212,7 +215,7 @@ def handle_load_p1(event):
     print("Loading Preset 1 Parameter Stack...")
     send_uart_command("LOAD_PRESET1")
     time.sleep(0.05)
-    # send_uart_command("START")  # Auto-kickstart profile run immediately upon loading
+    # send_uart_command("START")
 
 def handle_load_p2(event):
     print("Loading Preset 2 Parameter Stack...")
@@ -239,6 +242,7 @@ def update(frame):
         curr_rpm = latest_rpm
         curr_pwm = latest_pwm
         curr_target = latest_target
+        curr_encoder_target = latest_encoder_target
         curr_stage = latest_stage
         curr_time_rem = latest_time
 
@@ -260,12 +264,14 @@ def update(frame):
         line_pwm.set_data(time_data, pwm_data)
         ax1.set_xlim(min(time_data), max(100, max(time_data)))
 
-        text_target.set_text(f"Profile Peak Goal:\n {curr_target:.0f} RPM")
+        text_target.set_text(f"Current Target:\n {curr_target:.0f} RPM")
+        text_encoder_target.set_text(f"Encoder Setting:\n {curr_encoder_target:.0f} RPM")
         text_actual.set_text(f"Current Speed:\n {curr_rpm:.1f} RPM")
         text_pwm.set_text(f"PWM Duty Cycle:\n {curr_pwm:.0f} / 255")
         text_stage.set_text(f"STAGE STATUS:\n {curr_stage}")
     text_timer.set_text(f"COUNTDOWN TIMER:\n {curr_time_rem} Seconds")
-    return (line_rpm, line_target, line_pwm, text_target, text_actual, text_pwm, text_stage, text_timer, text_p1_state, text_p2_state)
+    return (line_rpm, line_target, line_pwm, text_target, text_encoder_target,
+            text_actual, text_pwm, text_stage, text_timer, text_p1_state, text_p2_state)
 ani = animation.FuncAnimation(
     fig, update, init_func=init, blit=False, interval=50, cache_frame_data=False
 )
