@@ -20,11 +20,7 @@ Wiring Update
 ------
 Encoder CLK -> RA4
 Encoder DT  -> RB5
-<<<<<<< HEAD
 Encoder SW  -> RC0 (configured as an active-low confirm button input)
-=======
-Encoder SW  -> RC0 (configured as an input; no button action yet)
->>>>>>> c2b2afd58ada6355de3b7dacadbd096c029e39ce
 Encoder +   -> PIC VDD
 Encoder GND -> common ground
 
