@@ -8,8 +8,8 @@ extern unsigned int target_rpm;
 
 #define ENCODER_RPM_STEP        100
 #define ENCODER_MAX_RPM         4500
-#define ENCODER_DIRECTION       -1  // Use -1 to reverse knob direction
-#define ENCODER_EDGES_PER_CLICK 4  // Use 2 if two detents give one change
+#define ENCODER_DIRECTION       1  // Use -1 to reverse knob direction
+#define ENCODER_EDGES_PER_CLICK 2  // Use 2 if two detents give one change
 
 // Only the ISR changes this counter.
 static volatile unsigned char encoder_count = 0;
