@@ -41,13 +41,6 @@ static void pwm_init(void) {
     T2CON = 0b00000100;
 }
 
-////static void set_fan_speed(unsigned int duty_cycle) {
-   /// if(duty_cycle > PWM_freq) duty_cycle = PWM_freq;
-    
-  ///  CCPR2L = (duty_cycle >> 2);
- ///   CCP2CON = (CCP2CON & 0xCF) | ((duty_cycle & 0x03) << 4);
-///}
-
 
 static void set_fan_speed(unsigned int duty_cycle) {
     if(duty_cycle > PWM_freq) duty_cycle = PWM_freq;
