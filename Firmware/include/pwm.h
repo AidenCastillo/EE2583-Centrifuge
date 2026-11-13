@@ -2,12 +2,12 @@
 #define PWM_H
 
 #include <xc.h>
+#include "state.h"
 
 // Global Variables
 #define PWM_freq 1000
 
 extern unsigned int rpm;
-extern unsigned int target_rpm;
 
 // To save memory, we scale most of the math to a 1000 scale then convert to the 1000 scale for the hardware PWM output.
 // We can now use integer and long math to avoid floating point operations.
@@ -53,15 +53,12 @@ static void set_fan_speed(unsigned int duty_cycle) {
     CCP2CON = (CCP2CON & 0xCF) | ((duty_cycle & 0x03) << 4);
 }
 
-void smart_fan_control(void) {
-    if (PORTBbits.RB7 == 0) {
-        current_pwm_output = 0;
-        integral_error = 0;
-        last_error = 0;
-        set_fan_speed(0);
-        return;
-    }
+void set_duration(unsigned long duration_s) {
+    // Implementation for setting the duration of the centrifuge run
+}
 
+void smart_fan_control(void) {
+    unsigned int target_rpm = active_get_speed();
     int error = (int)target_rpm - (int)rpm;
     
     long kp_active = KP_SCALED;

@@ -1,9 +1,16 @@
+#python -m pip install "kivy[base]"
+#mkdir -p ~/centrifuge_build
+# cp /mnt/d/source/EE2583-Centrifuge/python/android.py ~/centrifuge_build/main.py
+# cp /mnt/d/source/EE2583-Centrifuge/python/buildozer.spec ~/centrifuge_build/
+# cd ~/centrifuge_build
+#buildozer -v android debug
+#cp bin/*.apk /mnt/d/source/EE2583-Centrifuge/
+
 from kivy.app import App
 from kivy.uix.boxlayout import BoxLayout
 from kivy.uix.button import Button
 from kivy.uix.label import Label
 from kivy.utils import platform  # Kivy utility to detect the operating system
-
 # Only import Android-specific libraries if we are actually running on Android
 if platform == 'android':
     from jnius import autoclass

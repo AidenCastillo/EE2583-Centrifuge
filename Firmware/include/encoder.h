@@ -4,7 +4,6 @@
 #include <stdint.h>
 
 // The live controller target and pending encoder setting are defined in main.c.
-extern unsigned int encoder_target_rpm;
 extern volatile unsigned char timer_100ms_ticks;
 
 #define ENCODER_RPM_STEP        100

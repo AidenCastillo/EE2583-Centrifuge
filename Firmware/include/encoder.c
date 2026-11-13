@@ -1,5 +1,6 @@
 #include <xc.h>
 #include "encoder.h"
+#include "state.h"
 
 // 16-byte lookup table stored in Flash (retlw).
 // Index = (previous_state << 2) | current_state
@@ -102,7 +103,7 @@ uint8_t encoder_update(void) {
     }
 
     int8_t dir_clicks = clicks * ENCODER_DIRECTION;
-    uint16_t rpm = encoder_target_rpm;
+    uint16_t rpm = config_get_speed();
 
     // Step loop avoids pulling in 16x16 or 32x32 multiply routines
     while (dir_clicks > 0) {
@@ -123,7 +124,7 @@ uint8_t encoder_update(void) {
         dir_clicks++;
     }
 
-    encoder_target_rpm = rpm;
+    config_set_speed(rpm);
     return clicks;
 }
 
