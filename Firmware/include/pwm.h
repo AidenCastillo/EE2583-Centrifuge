@@ -58,14 +58,6 @@ void set_duration(unsigned long duration_s) {
 }
 
 void smart_fan_control(void) {
-    if (PORTBbits.RB7 == 0) {
-        current_pwm_output = 0;
-        integral_error = 0;
-        last_error = 0;
-        set_fan_speed(0);
-        return;
-    }
-
     unsigned int target_rpm = active_get_speed();
     int error = (int)target_rpm - (int)rpm;
     

@@ -164,7 +164,9 @@ int main(){
     CentrifugeState previous_state = CENTRIFUGE_IDLE;
 
     while(1) {
-    
+        if (PORTBbits.RB7 == 0) {
+            centrifuge_stop();
+        }
         if (command_ready) {
             uart_command_handler();
         }
