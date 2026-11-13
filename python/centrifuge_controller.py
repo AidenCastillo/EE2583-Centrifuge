@@ -7,7 +7,7 @@ from matplotlib.widgets import Slider, Button, TextBox
 import threading
 import time
 
-UART_PORT = 'COM6'  # Update to your serial port connection parameter
+UART_PORT = 'COM7'  # Update to your serial port connection parameter
 UART_BAUD = 9600
 
 try:
@@ -17,13 +17,15 @@ except Exception as e:
     print(f"Error opening serial port: {e}")
     ser = None
 
-INIT_TARGET_RPM = 0.0  
+INIT_TARGET_RPM = 1000.0
 INIT_KP = 0.025
 
 # Updated stage mapping for simple idle/running system
 STAGE_MAP = {
     0: "IDLE / STANDBY", 
-    1: "RUNNING / COUNTDOWN ACTIVE"
+    1: "RUNNING / COUNTDOWN ACTIVE",
+    2: "COMPLETE",
+    3: "FAULT"
 }
 
 
@@ -74,6 +76,17 @@ def uart_polling_thread():
                                 stage_idx = int(vals.get("STAGE", 0))
                                 latest_stage = STAGE_MAP.get(stage_idx, f"UNKNOWN ({stage_idx})")
                                 latest_time = int(vals.get("TIME", 0))
+                        elif line.startswith("STATE "):
+                            parts = line.split()
+                            if len(parts) >= 8:
+                                with data_lock:
+                                    latest_stage = parts[1]
+                                    latest_target = float(parts[3])
+                                    latest_encoder_target = latest_target
+                                    latest_time = int(parts[5])
+                                    latest_rpm = float(parts[7])
+                        elif line.startswith("OK ") or line.startswith("ERR "):
+                            print(f"PIC: {line}")
             except Exception as e:
                 print(f"UART read error: {e}")
         time.sleep(0.005)
@@ -149,7 +162,7 @@ ax_target_slider = plt.axes([0.12, 0.22, 0.54, 0.025])
 slider_target = Slider(ax_target_slider, 'Manual Trgt', 0.0, 4500.0, valinit=INIT_TARGET_RPM, valfmt='%0.0f RPM')
 
 def on_target_slider_changed(val):
-    send_uart_command(f"TARGET:{slider_target.val:.0f}")
+    send_uart_command(f"SET SPEED {slider_target.val:.0f}")
 slider_target.on_changed(on_target_slider_changed)
 
 # --- Configuration Forms Block ---
@@ -175,8 +188,7 @@ btn_save_p2.label.set_color('white')
 
 # --- Event Execution Handlers ---
 def handle_start(event):
-    # Enforce active slider value down to hardware layer before initialization
-    send_uart_command(f"TARGET:{slider_target.val:.0f}")
+    # send_uart_command(f"SET SPEED {slider_target.val:.0f}")
     print("Sending execution trigger command token...")
     send_uart_command("START")
 
@@ -190,10 +202,7 @@ def handle_save_p1(event):
         dur_val = int(txt_p1_dur.text)
         preset_configs[1] = {"rpm": rpm_val, "duration": dur_val}
         text_p1_state.set_text(f"P1 State: {rpm_val} RPM | {dur_val}s")
-        
-        # FIXED: Transmit both RPM and Duration together
-        send_uart_command(f"PRESET1:{rpm_val},{dur_val}")
-        print(f"Sent to PIC -> Preset 1: {rpm_val} RPM for {dur_val}s")
+        print(f"Saved locally -> Preset 1: {rpm_val} RPM for {dur_val}s")
     except ValueError:
         print("Invalid entry formatting encountered in P1 configuration inputs.")
 
@@ -203,25 +212,28 @@ def handle_save_p2(event):
         dur_val = int(txt_p2_dur.text)
         preset_configs[2] = {"rpm": rpm_val, "duration": dur_val}
         text_p2_state.set_text(f"P2 State: {rpm_val} RPM | {dur_val}s")
-        
-        # FIXED: Transmit both RPM and Duration together
-        send_uart_command(f"PRESET2:{rpm_val},{dur_val}")
-        print(f"Sent to PIC -> Preset 2: {rpm_val} RPM for {dur_val}s")
+        print(f"Saved locally -> Preset 2: {rpm_val} RPM for {dur_val}s")
     except ValueError:
         print("Invalid entry formatting encountered in P2 configuration inputs.")
 
 
 def handle_load_p1(event):
-    print("Loading Preset 1 Parameter Stack...")
-    send_uart_command("LOAD_PRESET1")
-    time.sleep(0.05)
+    config = preset_configs[1]
+    print("Loading Preset 1...")
+    string = f"SET SPEED {config['rpm']}"
+    print(f"Sending command: {string}")
+    send_uart_command(string)
+    string = f"SET TIME {config['duration']}"
+    print(f"Sending command: {string}")
+    send_uart_command(string)
     # send_uart_command("START")
 
 def handle_load_p2(event):
-    print("Loading Preset 2 Parameter Stack...")
-    send_uart_command("LOAD_PRESET2")
-    time.sleep(0.05)
-    send_uart_command("START")
+    config = preset_configs[2]
+    print("Loading Preset 2...")
+    send_uart_command(f"SET SPEED {config['rpm']}")
+    send_uart_command(f"SET TIME {config['duration']}")
+    # send_uart_command("START")
 
 btn_start.on_clicked(handle_start)
 btn_stop.on_clicked(handle_stop)

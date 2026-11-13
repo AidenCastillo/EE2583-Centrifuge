@@ -47,10 +47,7 @@ unsigned char encoder_display_hold_ticks = 0;
 volatile unsigned char timer_100ms_ticks = 0;
 volatile unsigned char tach_flag = 0; 
 
-// Streamlined Control Flags
-volatile unsigned char is_running = 0; // 0 = IDLE, 1 = RUNNING
-unsigned long active_duration_s = 60;
-unsigned long time_remaining_s = 0;
+volatile unsigned long time_remaining_s = 0;
 
 void timer1_init(void) {
     // T1CON: Clock source Fosc/4 (1MHz), 1:2 Prescaler (500kHz ticker), Timer1 ON
@@ -96,7 +93,7 @@ void __interrupt() ISR(void) {
         
         if (timer_100ms_ticks >= 10) { 
             timer_100ms_ticks = 0; 
-            if (is_running && time_remaining_s > 0) {
+            if (centrifuge_state == CENTRIFUGE_RUNNING && time_remaining_s > 0) {
                 time_remaining_s--;
             }
         }
@@ -164,6 +161,7 @@ int main(){
 
     unsigned int final_count = 0;
     unsigned int startup_timer = 0;
+    CentrifugeState previous_state = CENTRIFUGE_IDLE;
 
     while(1) {
     
@@ -177,18 +175,21 @@ int main(){
         }
 
         if (encoder_confirm_pressed()) {
-
-            if (encoder_display_hold_ticks == 0 && !is_running) {
-                if (active_duration_s == 0) {
-                    active_duration_s = 60;
-                }
-                time_remaining_s = active_duration_s;
+            if (encoder_display_hold_ticks == 0 &&
+                centrifuge_state != CENTRIFUGE_RUNNING) {
                 centrifuge_start();
             } else {
                 encoder_display_hold_ticks = 0;
+                centrifuge_stop();
             }
             display_RPM_Display(OLED_ADDR, config_get_speed(), rpm);
         }
+
+        if (centrifuge_state == CENTRIFUGE_RUNNING &&
+            previous_state != CENTRIFUGE_RUNNING) {
+            time_remaining_s = active_get_duration();
+        }
+        previous_state = centrifuge_state;
         // Check if 1 second has elapsed
         if (tach_flag) {            
             INTCONbits.GIE = 0;
@@ -233,6 +234,7 @@ int main(){
                 if (oled_divider >= 10) {
                     oled_divider = 0;
                     
+                    unsigned int target_rpm = active_get_speed();
                     if (rpm >= (target_rpm - 50) && rpm <= (target_rpm + 50) && target_rpm > 0) {
                         LATA |= (1<<1);
                     } else {
@@ -245,7 +247,7 @@ int main(){
                 
                     printf("RPM:%u,PWM:%u,TRGT:%u,ENC:%u,STAGE:%d,TIME:%lu\r\n",
                             rpm, scaled_pwm_display, config_get_speed(), active_get_speed(),
-                            (int)is_running, time_remaining_s);
+                            (int)(centrifuge_state == CENTRIFUGE_RUNNING), time_remaining_s);
                 
                     display_RPM_Display(OLED_ADDR, config_get_speed(), rpm);
                 }

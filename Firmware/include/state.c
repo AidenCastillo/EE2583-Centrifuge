@@ -1,6 +1,9 @@
 #include <stdint.h>
 #include "state.h"
-#include "main.h"
+
+struct RunConfig edit_config = {1000U, 60U};
+struct RunConfig active_config = {0U, 0U};
+CentrifugeState centrifuge_state = CENTRIFUGE_IDLE;
 
 void config_set_speed(uint16_t value) {
     edit_config.target_rpm = value;
@@ -32,6 +35,10 @@ void centrifuge_start() {
 }
 
 void centrifuge_stop() {
+    centrifuge_state = CENTRIFUGE_IDLE;
+}
+
+void centrifuge_reset() {
     active_config.target_rpm = 0;
     active_config.duration_s = 0;
     centrifuge_state = CENTRIFUGE_IDLE;

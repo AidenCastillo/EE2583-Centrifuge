@@ -1,5 +1,6 @@
 #include <xc.h>
 #include <stdint.h>
+#include <stdio.h>
 #include "uart.h"
 #include "state.h"
 
@@ -21,9 +22,8 @@ char rx_buffer[RX_BUFFER_SIZE];
 volatile uint8_t rx_index = 0;
 volatile uint8_t command_ready = 0;
 
-extern volatile unsigned char is_running;
-extern unsigned long active_duration_s; // TODO: make time significantly smaller, we only will be running for a few minutes at most, so 32-bit is overkill
-extern unsigned long time_remaining_s;
+extern volatile unsigned long time_remaining_s;
+extern unsigned int rpm;
 
 static uint16_t parse_uint16(const char **str) {
     uint16_t val = 0;
@@ -45,6 +45,15 @@ static uint8_t starts_with(const char *str, const char *prefix) {
         if (*str++ != *prefix++) return 0;
     }
     return 1;
+}
+
+static const char *state_name(CentrifugeState state) {
+    switch (state) {
+        case CENTRIFUGE_RUNNING: return "RUNNING";
+        case CENTRIFUGE_COMPLETE: return "COMPLETE";
+        case CENTRIFUGE_FAULT: return "FAULT";
+        default: return "IDLE";
+    }
 }
 
 void clockAndpin_config(){
@@ -116,31 +125,40 @@ void setup_comms(void){
 void uart_command_handler(void) {
     const char *p = rx_buffer;
 
-    if (starts_with(p, "Set Target:")) {
-        p += 11;
+    if (starts_with(p, "SET SPEED ")) {
+        p += 10;
         uint16_t req = parse_uint16(&p);
-        if (req > 4500U) req = 4500U;
-
-        config_set_speed(req);
+        if (req > 4500U) {
+            printf("ERR SPEED_RANGE\r\n");
+        } else {
+            config_set_speed(req);
+            printf("OK SPEED %u\r\n", req);
+        }
     }
-    else if (starts_with(p, "Set Time:")) {
+    else if (starts_with(p, "SET TIME ")) {
         p += 9;
         uint16_t req = parse_uint16(&p);
         config_set_duration(req);
+        printf("OK TIME %u\r\n", req);
     }
     else if (starts_with(p, "START")) {
-        if (config_get_speed() == 0) config_set_speed(1000); 
-        if (config_get_duration() == 0) config_set_duration(60);
-
-        time_remaining_s = config_get_duration();
-        is_running = 1; // Arms the motor loop using the staged config target
+        centrifuge_start();
+        printf("OK START\r\n");
     }
-
-    else if (starts_with(p, "STOP") || starts_with(p, "RESET")) {
-        is_running = 0;
-        config_set_speed(0);
-        config_set_duration(0);
+    else if (starts_with(p, "STOP")) {
+        centrifuge_stop();
         time_remaining_s = 0;
+        printf("OK STOP\r\n");
+    }
+    else if (starts_with(p, "RESET")) {
+        centrifuge_reset();
+        time_remaining_s = 0;
+        printf("OK RESET\r\n");
+    }
+    else if (starts_with(p, "STATUS")) {
+        printf("STATE %s SPEED %u TIME %lu RPM %u\r\n",
+               state_name(centrifuge_state), active_get_speed(),
+               time_remaining_s, rpm);
     }
 
     rx_index = 0;

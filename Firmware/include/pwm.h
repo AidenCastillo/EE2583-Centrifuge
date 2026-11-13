@@ -2,12 +2,12 @@
 #define PWM_H
 
 #include <xc.h>
+#include "state.h"
 
 // Global Variables
 #define PWM_freq 1000
 
 extern unsigned int rpm;
-extern unsigned int target_rpm;
 
 // To save memory, we scale most of the math to a 1000 scale then convert to the 1000 scale for the hardware PWM output.
 // We can now use integer and long math to avoid floating point operations.
@@ -66,6 +66,7 @@ void smart_fan_control(void) {
         return;
     }
 
+    unsigned int target_rpm = active_get_speed();
     int error = (int)target_rpm - (int)rpm;
     
     long kp_active = KP_SCALED;
