@@ -53,6 +53,10 @@ static void set_fan_speed(unsigned int duty_cycle) {
     CCP2CON = (CCP2CON & 0xCF) | ((duty_cycle & 0x03) << 4);
 }
 
+void set_duration(unsigned long duration_s) {
+    // Implementation for setting the duration of the centrifuge run
+}
+
 void smart_fan_control(void) {
     if (PORTBbits.RB7 == 0) {
         current_pwm_output = 0;

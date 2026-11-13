@@ -3,12 +3,14 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "include/main.h"
 #include "include/config.h"
 #include "include/i2c.h"
 #include "include/i2c_OLED.h"
 #include "include/pwm.h"
 #include "include/uart.h"
 #include "include/encoder.h"
+#include "include/state.h"
 
 // CONFIG1
 #pragma config FOSC = INTOSC    // Oscillator Selection (INTOSC oscillator
@@ -39,9 +41,6 @@
 // Fan pulse counter
 volatile unsigned int fan_pulse_count = 0;
 unsigned int rpm = 0;
-unsigned int target_rpm = 0;
-unsigned int encoder_target_rpm = 0;
-unsigned int profile_target = 0;
 #define ENCODER_DISPLAY_HOLD_TICKS 30
 unsigned char encoder_display_hold_ticks = 0;
 
@@ -163,8 +162,6 @@ int main(){
     INTCONbits.PEIE = 1; // Enable peripheral interrupts (Required for Timer1)
     INTCONbits.GIE  = 1; // Enable global interrupts
 
-    
-
     unsigned int final_count = 0;
     unsigned int startup_timer = 0;
 
@@ -175,23 +172,22 @@ int main(){
         }
 
         if (encoder_update() != 0) {
-            display_Encoder_Setting(OLED_ADDR, encoder_target_rpm, target_rpm);
+            display_Encoder_Setting(OLED_ADDR, config_get_speed(), active_get_speed());
             encoder_display_hold_ticks = ENCODER_DISPLAY_HOLD_TICKS;
         }
 
         if (encoder_confirm_pressed()) {
-            target_rpm = encoder_target_rpm;
+
             if (encoder_display_hold_ticks == 0 && !is_running) {
-                profile_target = encoder_target_rpm;
                 if (active_duration_s == 0) {
                     active_duration_s = 60;
                 }
                 time_remaining_s = active_duration_s;
-                is_running = 1;
+                centrifuge_start();
             } else {
                 encoder_display_hold_ticks = 0;
             }
-            display_RPM_Display(OLED_ADDR, target_rpm, rpm);
+            display_RPM_Display(OLED_ADDR, config_get_speed(), rpm);
         }
         // Check if 1 second has elapsed
         if (tach_flag) {            
@@ -207,7 +203,7 @@ int main(){
 
             unsigned int instant_rpm = ((unsigned int)final_count * 300);
 
-            if (is_running) {
+            if (centrifuge_state == CENTRIFUGE_RUNNING) {
                 if (instant_rpm <= 9000) {
                     if (rpm == 0 && instant_rpm > 0) {
                         rpm = instant_rpm;
@@ -218,7 +214,7 @@ int main(){
                 }
 
                 if (time_remaining_s == 0) {
-                    is_running = 0;
+                    centrifuge_state = CENTRIFUGE_COMPLETE;
                 }
             } 
             else {
@@ -248,10 +244,10 @@ int main(){
                     if (scaled_pwm_display > 255) scaled_pwm_display = 255;
                 
                     printf("RPM:%u,PWM:%u,TRGT:%u,ENC:%u,STAGE:%d,TIME:%lu\r\n",
-                            rpm, scaled_pwm_display, target_rpm, encoder_target_rpm,
+                            rpm, scaled_pwm_display, config_get_speed(), active_get_speed(),
                             (int)is_running, time_remaining_s);
                 
-                    display_RPM_Display(OLED_ADDR, target_rpm, rpm);
+                    display_RPM_Display(OLED_ADDR, config_get_speed(), rpm);
                 }
             }
         }
