@@ -11,29 +11,35 @@ from kivy.metrics import dp
 from kivy.uix.popup import Popup
 from kivy.uix.spinner import Spinner
 from kivy.uix.screenmanager import ScreenManager, Screen
-from kivy.uix.tabbedpanel import TabbedPanel, TabbedPanelItem
 from kivy.uix.scrollview import ScrollView
 from kivy.uix.gridlayout import GridLayout
 from kivy.uix.textinput import TextInput
-from kivy.uix.widget import Widget
 
 import os
 import json
 import csv
 from datetime import datetime
+import time
 
 from kivy.utils import platform  # Kivy utility to detect the operating system
 
-# Only import Android-specific libraries if we are actually running on Android
+# Platform-specific communication imports
 if platform == "android":
     from jnius import autoclass
     BluetoothAdapter = autoclass('android.bluetooth.BluetoothAdapter')
     UUID = autoclass('java.util.UUID')
+    serial = None
+    list_ports = None
 else:
-    # On a laptop, we don't have these libraries
-    autoclass = None 
+    autoclass = None
+    try:
+        import serial
+        from serial.tools import list_ports
+    except ImportError:
+        serial = None
+        list_ports = None
 
-#Color Palette
+# Color Palette
 CREAM = (0.969, 0.937, 0.890, 1)
 LIGHT_TAN = (0.918, 0.851, 0.776, 1)
 TAN = (0.729, 0.522, 0.380, 1)
@@ -47,13 +53,13 @@ MUTED_BROWN = (0.47, 0.35, 0.29, 1)
 GAUGE_TRACK = (0.90, 0.81, 0.73, 1)
 DISABLED_BG = (0.84, 0.81, 0.78, 1)
 
-# Phone-sized preview on Windows
+# Phone-sized preview on Windows/Desktop
 if platform != "android":
     Window.size = (420, 780)
 
 Window.clearcolor = CREAM
 
-#Label Component
+
 def make_label(text, size=17, height=42):
     return Label(
         text=str(text),
@@ -66,7 +72,7 @@ def make_label(text, size=17, height=42):
         text_size=(None, None)
     )
 
-#Button Component
+
 def make_button(text, callback=None, color=TAN):
     button = Button(
         text=text,
@@ -83,21 +89,22 @@ def make_button(text, callback=None, color=TAN):
     if callback:
         button.bind(on_press=callback)
 
-    # Rounded fill keeps the original button callbacks intact.
     button.background_color = (0, 0, 0, 0)
     with button.canvas.before:
         button._fill_color = Color(*color)
         button._fill_shape = RoundedRectangle(radius=[dp(12)] * 4)
+
     def update_fill(widget, *_):
         button._fill_shape.pos = widget.pos
         button._fill_shape.size = widget.size
         button._fill_color.rgba = (DISABLED_BG if widget.disabled else getattr(widget, "theme_fill", color))
+
     button.bind(pos=update_fill, size=update_fill, disabled=update_fill)
     button.theme_fill = color
     update_fill(button)
     return button
 
-#Text Input Component
+
 def make_legend_item(title, color):
     """Compact graph key with a genuine colored swatch."""
     item = BoxLayout(orientation="horizontal", spacing=dp(5))
@@ -105,9 +112,11 @@ def make_legend_item(title, color):
     with swatch.canvas:
         Color(*color)
         swatch._dot = RoundedRectangle(radius=[dp(5)] * 4)
+
     def place_dot(widget, *_):
         swatch._dot.pos = (widget.x, widget.center_y - dp(5.5))
         swatch._dot.size = (dp(11), dp(11))
+
     swatch.bind(pos=place_dot, size=place_dot)
     item.add_widget(swatch)
     item.add_widget(Label(text=title, color=BROWN, font_size=dp(11),
@@ -126,8 +135,6 @@ def make_input(hint, value=""):
         background_color=WHITE,
         foreground_color=BROWN
     )
-
-
 
 
 class Card(BoxLayout):
@@ -154,10 +161,13 @@ class RPMGauge(Widget):
         super().__init__(**kwargs)
         self.rpm = 0
         self.target = 1000
+        self.mode_caption = "SIMULATED SPEED"
         self.bind(pos=self.redraw, size=self.redraw)
 
-    def update(self, rpm, target):
+    def update(self, rpm, target, caption=None):
         self.rpm, self.target = rpm, target
+        if caption:
+            self.mode_caption = caption
         self.redraw()
 
     def redraw(self, *_):
@@ -171,24 +181,28 @@ class RPMGauge(Widget):
         fraction = min(1, max(0, self.rpm / maximum))
         with self.canvas:
             Color(*GAUGE_TRACK)
-            # Explicit arc points avoid angle-direction differences in Kivy's circle API.
+
             def arc_points(start_angle, end_angle, steps=64):
                 return [coordinate for i in range(steps + 1)
                         for coordinate in (
                             cx + radius * cos(radians(start_angle + (end_angle - start_angle) * i / steps)),
                             cy + radius * sin(radians(start_angle + (end_angle - start_angle) * i / steps)))]
+
             Line(points=arc_points(180, 0), width=dp(11), cap='round')
             if fraction > 0:
                 Color(*TAN)
                 Line(points=arc_points(180, 180 - 180 * fraction), width=dp(11), cap='round')
+
             def text_at(message, font, y, color=BROWN):
                 label = CoreLabel(text=message, font_size=dp(font), color=color, bold=True)
                 label.refresh()
                 Rectangle(texture=label.texture, size=label.texture.size,
-                          pos=(cx - label.texture.width/2, y))
+                          pos=(cx - label.texture.width / 2, y))
+
             text_at(f'{self.rpm:,.0f} RPM', 36, cy + dp(8))
             text_at(f'Target: {self.target:,.0f} RPM', 15, cy - dp(26))
-            text_at('SIMULATED SPEED', 11, cy + dp(53), MUTED_BROWN)
+            text_at(self.mode_caption, 11, cy + dp(53), MUTED_BROWN)
+
 
 class LiveGraph(Widget):
     """Scrollable, zoomable full-run graph with readable axis values."""
@@ -203,7 +217,7 @@ class LiveGraph(Widget):
         self.bind(pos=self.redraw, size=self.redraw)
 
     def set_samples(self, samples):
-        self.samples = samples  # retain the complete run, not just 30 seconds
+        self.samples = samples
         if self.follow_live:
             self.view_end = max(self.window_seconds, samples[-1][0]) if samples else self.window_seconds
         self.redraw()
@@ -258,15 +272,16 @@ class LiveGraph(Widget):
                 Color(.86, .83, .78, 1)
                 Line(points=[gx, yy, gx + gw, yy], width=1)
                 Color(*BROWN)
-                self.label_at(f'{max_rpm*f:.0f}', x + dp(4), yy - dp(7))
-                self.label_at(f'{100*f:.0f}%', gx + gw + dp(4), yy - dp(7), size=10)
+                self.label_at(f'{max_rpm * f:.0f}', x + dp(4), yy - dp(7))
+                self.label_at(f'{100 * f:.0f}%', gx + gw + dp(4), yy - dp(7), size=10)
                 xx = gx + gw * f
-                self.label_at(f'{start + self.window_seconds*f:.0f}', xx - dp(9), gy - dp(23))
+                self.label_at(f'{start + self.window_seconds * f:.0f}', xx - dp(9), gy - dp(23))
             Color(*BROWN)
             Line(points=[gx, gy + gh, gx, gy, gx + gw, gy], width=1.3)
             self.label_at('RPM', x + dp(8), gy + gh + dp(4))
             self.label_at('PWM', gx + gw + dp(4), gy + gh + dp(4))
             self.label_at('Time (s)', gx + gw / 2 - dp(23), y + dp(2))
+
             def series(index, scale, color):
                 pts = []
                 for p in visible:
@@ -276,6 +291,7 @@ class LiveGraph(Widget):
                 if len(pts) >= 4:
                     Color(*color)
                     Line(points=pts, width=dp(1.8))
+
             series(1, max_rpm, GREEN)
             series(2, max_rpm, TAN)
             series(3, 100.0, RED)
@@ -321,18 +337,27 @@ class LiveGraph(Widget):
             self.redraw()
         return True
 
+
 class CentrifugeController(App):
-    
+    UART_BAUD = 9600
+    MAX_SAFE_RPM = 4500
+
     def build(self):
         self.title = "Centrifuge Control"
 
-        # Simulation state
+        # State
         self.connected = False
+        self.uart_serial = None
+        self.uart_port_name = None
+        self.simulation_mode = True
         self.running = False
+        self.device_stage = 0
         self.current_rpm = 0.0
         self.target_rpm = 1000
+        self.encoder_target_rpm = 1000
         self.pwm = 0.0
         self.elapsed_time = 0.0
+        self.time_remaining = 60.0
         self.max_rpm = 0.0
         self.fault = None
         self.send_stream = None
@@ -353,18 +378,18 @@ class CentrifugeController(App):
         self.programs = {}
         self.logs = []
 
-        # Local application storage
-        os.makedirs(self.user_data_dir, exist_ok=True)
+        # Relative storage directory on PC, private app storage on Android
+        if platform == "android":
+            self.storage_dir = self.user_data_dir
+        else:
+            base_dir = os.path.dirname(os.path.abspath(__file__)) if "__file__" in globals() else os.getcwd()
+            self.storage_dir = os.path.join(base_dir, "centrifuge_data")
 
-        self.program_file = os.path.join(
-            self.user_data_dir, "programs.json"
-        )
-        self.log_file = os.path.join(
-            self.user_data_dir, "runs.json"
-        )
-        self.profile_file = os.path.join(
-            self.user_data_dir, "profile.json"
-        )
+        os.makedirs(self.storage_dir, exist_ok=True)
+
+        self.program_file = os.path.join(self.storage_dir, "programs.json")
+        self.log_file = os.path.join(self.storage_dir, "runs.json")
+        self.profile_file = os.path.join(self.storage_dir, "profile.json")
 
         self.load_data()
 
@@ -372,7 +397,7 @@ class CentrifugeController(App):
         self.manager = ScreenManager()
         self.page_scrollviews = {}
 
-        # Create all eight screens
+        # Create all screens
         self.build_control()
         self.build_profile()
         self.build_load()
@@ -383,7 +408,9 @@ class CentrifugeController(App):
         self.build_info()
         self.build_about()
 
-        print("Registered screens:", self.manager.screen_names)
+        if platform != "android":
+            self.refresh_uart_ports()
+
         self.refresh_profiles()
         self.refresh_readings()
 
@@ -391,22 +418,47 @@ class CentrifugeController(App):
         self.manager.current = "control"
         self.update_navigation()
 
-        # Update simulation every 0.1 seconds
-        Clock.schedule_interval(
-            self.update_simulation, 0.1
-        )
+        # Update simulation / poll UART every 0.1 seconds
+        Clock.schedule_interval(self.update_simulation, 0.1)
 
         return self.manager
 
-# Navigate between app screens
+    def on_stop(self):
+        self.close_uart()
+
+    def close_uart(self):
+        if self.uart_serial is not None:
+            try:
+                if self.uart_serial.is_open:
+                    self.uart_serial.close()
+            except Exception as error:
+                print("Error closing UART:", error)
+            self.uart_serial = None
+        self.uart_port_name = None
+
+    def get_available_ports(self):
+        if list_ports is None:
+            return []
+        return [port.device for port in list_ports.comports()]
+
+    def refresh_uart_ports(self, *_):
+        if not hasattr(self, "port_spinner"):
+            return
+        ports = self.get_available_ports()
+        if ports:
+            self.port_spinner.values = ports
+            if self.port_spinner.text not in ports:
+                self.port_spinner.text = ports[0]
+        else:
+            self.port_spinner.values = ["Simulation (No COM)"]
+            self.port_spinner.text = "Simulation (No COM)"
+
     def go_to(self, screen_name):
         self.manager.current = screen_name
         self.update_navigation()
         if screen_name in self.page_scrollviews:
             Clock.schedule_once(lambda dt: setattr(self.page_scrollviews[screen_name], "scroll_y", 1), 0)
 
-
-    # Consistent five-tab bottom navigation; secondary screens live under Presets.
     def make_navigation(self):
         nav = BoxLayout(size_hint_y=None, height=dp(70), spacing=dp(5), padding=[dp(7), dp(7)])
         with nav.canvas.before:
@@ -471,12 +523,31 @@ class CentrifugeController(App):
         heading = make_label("MOTOR DASHBOARD", size=14, height=31)
         heading.bold = True
         layout.add_widget(heading)
-        connection_card = Card(orientation="vertical", size_hint_y=None, height=dp(115))
-        self.status_label = make_label("DISCONNECTED  |  Simulation mode", size=14, height=32)
+
+        card_height = dp(170) if platform != "android" else dp(115)
+        connection_card = Card(orientation="vertical", size_hint_y=None, height=card_height)
+        self.status_label = make_label("DISCONNECTED  |  UART / Simulation", size=14, height=32)
         self.status_label.bold = True
         self.status_label.color = RED
         connection_card.add_widget(self.status_label)
-        self.btn_connect = make_button("Connect Simulation", self.connect_bluetooth, BROWN)
+
+        if platform != "android":
+            port_row = BoxLayout(size_hint_y=None, height=dp(44), spacing=dp(8))
+            self.port_spinner = Spinner(
+                text="Select COM Port",
+                values=[],
+                size_hint_x=0.72,
+                font_size=dp(14)
+            )
+            btn_scan = make_button("Scan", self.refresh_uart_ports, LIGHT_TAN)
+            btn_scan.size_hint_x = 0.28
+            btn_scan.height = dp(44)
+            port_row.add_widget(self.port_spinner)
+            port_row.add_widget(btn_scan)
+            connection_card.add_widget(port_row)
+
+        btn_text = "Connect UART" if platform != "android" else "Connect Bluetooth"
+        self.btn_connect = make_button(btn_text, self.connect_transport, BROWN)
         connection_card.add_widget(self.btn_connect)
         layout.add_widget(connection_card)
 
@@ -499,6 +570,7 @@ class CentrifugeController(App):
             card.add_widget(widget)
             status_grid.add_widget(card)
         layout.add_widget(status_grid)
+
         preset_card = Card(orientation="vertical", size_hint_y=None, height=dp(84))
         preset_heading = make_label("ACTIVE PRESET", size=13, height=26)
         preset_heading.bold = True
@@ -506,17 +578,22 @@ class CentrifugeController(App):
         self.preset_control_label = make_label("Default | 1,000 RPM | 60 seconds", size=15, height=34)
         preset_card.add_widget(self.preset_control_label)
         layout.add_widget(preset_card)
+
         preset_row = BoxLayout(size_hint_y=None, height=dp(48), spacing=dp(7))
         for label, rpm in (("1,000", 1000), ("2,000", 2000), ("3,000", 3000)):
             preset_row.add_widget(make_button(label, lambda _, value=rpm: self.set_quick_rpm(value), LIGHT_TAN))
         preset_row.add_widget(make_button("Custom", lambda *_: self.go_to("load"), BROWN))
         layout.add_widget(preset_row)
-        actions = BoxLayout(size_hint_y=None, height=dp(54), spacing=dp(10))
+
+        actions = BoxLayout(size_hint_y=None, height=dp(54), spacing=dp(8))
         self.btn_start = make_button("START", self.confirm_start, GREEN)
         self.btn_stop = make_button("STOP", self.stop_run, RED)
+        self.btn_reset = make_button("RESET", self.reset_device, BROWN)
         actions.add_widget(self.btn_start)
         actions.add_widget(self.btn_stop)
+        actions.add_widget(self.btn_reset)
         layout.add_widget(actions)
+
         preview_heading = make_label("LIVE PERFORMANCE PREVIEW", size=15, height=32)
         preview_heading.bold = True
         layout.add_widget(preview_heading)
@@ -532,65 +609,49 @@ class CentrifugeController(App):
         if self.running or self.coasting:
             self.show_message("Run active", "Stop and wait for the motor to settle before changing RPM.")
             return
+        if rpm > self.MAX_SAFE_RPM:
+            self.show_message("Speed Out of Range", f"Maximum allowed speed is {self.MAX_SAFE_RPM} RPM.")
+            return
         self.target_rpm = rpm
         self.current_program = {"name": f"Quick {rpm:,}", "rpm": rpm,
                                 "duration": self.current_program["duration"]}
+        if self.connected and not self.simulation_mode:
+            self.send_command(f"SET SPEED {int(self.target_rpm)}")
         self.refresh_readings()
 
-    # Build the Profile screen
     def build_profile(self):
         layout = self.make_page(("Saved Presets", "profile"))
-
-
         self.profile_summary = make_label("Active profile: Default", height=80)
         layout.add_widget(self.profile_summary)
         layout.add_widget(make_button("Load Saved Preset", lambda *_: self.go_to("load"), BROWN))
         layout.add_widget(make_button("Create New Preset", lambda *_: self.go_to("create"), TAN))
         layout.add_widget(make_button("Save Current Settings", lambda *_: self.go_to("save"), BROWN))
 
-
-
-    # Build the Load screen
     def build_load(self):
         layout = self.make_page(("Load Preset", "load"))
-
-
         self.load_spinner = Spinner(text="Select a saved profile", values=[],
                                     size_hint_y=None, height=dp(48))
         layout.add_widget(self.load_spinner)
         layout.add_widget(make_button("Load Selected Profile", self.load_profile))
 
-
-
-    # Build the Create Profile screen
     def build_create(self):
         layout = self.make_page(("Create Preset", "create"))
-
-
         self.profile_name_input = make_input("Profile name")
-        self.profile_rpm_input = make_input("Target RPM", "1000")
+        self.profile_rpm_input = make_input(f"Target RPM (max {self.MAX_SAFE_RPM})", "1000")
         self.profile_duration_input = make_input("Duration in seconds", "60")
         for field in (self.profile_name_input, self.profile_rpm_input,
                       self.profile_duration_input):
             layout.add_widget(field)
         layout.add_widget(make_button("Create / Save Profile", self.save_profile))
 
-
-
-    # Build the Save Profile screen
     def build_save(self):
         layout = self.make_page(("Save Preset", "save"))
-
-
         layout.add_widget(make_label("Save the current settings as a profile."))
         self.save_name_input = make_input("Name for current settings", "My Preset")
         layout.add_widget(self.save_name_input)
         layout.add_widget(make_button("Save Current Settings", self.save_current_profile, GREEN))
         layout.add_widget(make_button("Open Profile Editor", lambda *_: self.go_to("create")))
 
-
-
-    # Build the Graph screen
     def build_graph(self):
         layout = self.make_page(("Live Performance Graph", "graph"), scroll=False)
         self.graph_summary = make_label("LIVE  ·  Preset: Default | Target: 1000 RPM", size=13, height=38)
@@ -620,7 +681,6 @@ class CentrifugeController(App):
         layout.add_widget(make_label("Drag to review  |  Tap to inspect a point", size=12, height=24))
 
     def restore_graph_follow(self):
-        """Return to the latest part of the currently displayed run."""
         self.live_graph.show_live()
         self.update_graph_follow_button()
 
@@ -638,11 +698,8 @@ class CentrifugeController(App):
         self.graph_values.text = (f"At {t:.1f}s: Actual {rpm:.0f} RPM | "
                                   f"Target {target:.0f} RPM | PWM {pwm:.1f}%")
 
-    # Build the Log screen
     def build_logs(self):
         layout = self.make_page(("Run History", "logs"))
-
-
         self.logs_summary = make_label("No completed runs yet", height=65)
         layout.add_widget(self.logs_summary)
         self.log_spinner = Spinner(text="Select a saved run", values=[], size_hint_y=None, height=dp(48))
@@ -653,32 +710,21 @@ class CentrifugeController(App):
         self.log_detail = make_label("Run details will appear here", size=13, height=120)
         layout.add_widget(self.log_detail)
 
-
-
-    # Build the Information screen
     def build_info(self):
         layout = self.make_page(("Information", "info"))
+        layout.add_widget(make_label("PC UART mode connects via COM port at 9600 baud.", height=65))
+        layout.add_widget(make_label("Commands sent: SET SPEED, SET TIME, START, STOP, RESET, STATUS.", height=75))
+        layout.add_widget(make_label("Telemetry parsed: RPM, PWM, TRGT, ENC, STAGE, TIME.", height=75))
+        layout.add_widget(make_label("Max safe firmware speed limit: 4500 RPM.", height=65))
 
-
-        layout.add_widget(make_label("Simulation mode: no physical motor connection", height=65))
-        layout.add_widget(make_label("RPM approaches the target gradually; PWM is simulated.", height=80))
-        layout.add_widget(make_label("Graph: Actual RPM, Target RPM and PWM (%) versus time.", height=75))
-        layout.add_widget(make_label("Preset stores name, target RPM and duration.", height=65))
-        layout.add_widget(make_label("This prototype does not control a real motor.", height=65))
-
-
-
-    # About page, including version and storage location
     def build_about(self):
         layout = self.make_page(("About Centrifuge Controller", "about"))
-        layout.add_widget(make_label("Centrifuge Controller | Simulation Prototype", height=70))
-        layout.add_widget(make_button("How the Simulation Works", lambda *_: self.go_to("info"), BROWN))
-        layout.add_widget(make_label("Version 0.3 - Kivy Android / desktop preview", height=55))
-        layout.add_widget(make_label("Profiles and run logs are stored locally in the app's private data folder.", height=95))
-        layout.add_widget(make_label("No physical PIC or Bluetooth connection is active in simulation mode.", height=95))
-        layout.add_widget(make_label("App data folder:\n" + self.user_data_dir, size=12, height=100))
+        layout.add_widget(make_label("Centrifuge Controller | UART & Simulation", height=70))
+        layout.add_widget(make_button("How Communication Works", lambda *_: self.go_to("info"), BROWN))
+        layout.add_widget(make_label("Version 0.5 - Firmware UART Protocol", height=55))
+        layout.add_widget(make_label("Profiles and run logs are saved in the relative centrifuge_data folder on PC.", height=95))
+        layout.add_widget(make_label("Data folder: " + self.storage_dir, size=12, height=110))
 
-    # Load saved profiles and run history from app-private storage
     def load_data(self):
         self.profiles = []
         self.run_history = []
@@ -693,7 +739,6 @@ class CentrifugeController(App):
                     print("Could not load", filename, error)
 
     def write_json(self, path, data):
-        # Atomic replacement prevents partially written JSON on interruption.
         temp_path = path + ".tmp"
         with open(temp_path, "w", encoding="utf-8") as file:
             json.dump(data, file, indent=2)
@@ -709,7 +754,7 @@ class CentrifugeController(App):
             latest = self.run_history[-1]
             self.log_detail.text = (f"Latest: {latest.get('profile', 'Default')} | "
                                     f"Target {latest.get('target_rpm', 0)} RPM | "
-                                    f"Peak {latest.get('max_rpm', 0)} RPM\n"
+                                    f"Peak {latest.get('max_rpm', 0)} RPM | "
                                     f"Duration {latest.get('duration_seconds', 0)} s | "
                                     f"Reason: {latest.get('stop_reason', 'Stopped')}")
 
@@ -748,7 +793,7 @@ class CentrifugeController(App):
         if not samples:
             self.show_message("No Samples", "This run has no saved graph readings.")
             return
-        path = os.path.join(self.user_data_dir, "run_readings_export.csv")
+        path = os.path.join(self.storage_dir, "run_readings_export.csv")
         try:
             with open(path, "w", newline="", encoding="utf-8") as file:
                 writer = csv.writer(file)
@@ -758,7 +803,7 @@ class CentrifugeController(App):
         except OSError as error:
             self.show_message("Export Error", str(error))
             return
-        self.show_message("CSV Saved", "App-private file:\n" + path)
+        self.show_message("CSV Saved", "Saved to: " + path)
 
     def save_current_profile(self, instance):
         if self.running or self.coasting:
@@ -784,24 +829,142 @@ class CentrifugeController(App):
         self.target_rpm = profile["rpm"]
         self.refresh_profiles()
         self.refresh_readings()
-        self.show_message("Preset Saved", "Saved to this device's app data folder.")
+        self.show_message("Preset Saved", f"Saved to: {self.profile_file}")
 
-    # Simulate a run, including deceleration before saving the full trace
+    def handle_uart_line(self, raw_line):
+        """Parse telemetry and command acknowledgments matching device C firmware."""
+        print(f"[UART RX] <- {raw_line}")
+
+        # 1. Telemetry frame:
+        # RPM:%u,PWM:%u,TRGT:%u,ENC:%u,STAGE:%d,TIME:%lu
+        if raw_line.startswith("RPM:") and "," in raw_line:
+            fields = {}
+            for item in raw_line.split(","):
+                if ":" in item:
+                    k, v = item.split(":", 1)
+                    fields[k.strip().upper()] = v.strip()
+
+            try:
+                if "RPM" in fields:
+                    self.current_rpm = float(fields["RPM"])
+                if "PWM" in fields:
+                    # 0-255 range for PWM value
+                    self.pwm = float(fields["PWM"])
+                if "TRGT" in fields:
+                    trgt_val = int(float(fields["TRGT"]))
+                    if trgt_val > 0:
+                        self.target_rpm = trgt_val
+                if "ENC" in fields:
+                    self.encoder_target_rpm = int(float(fields["ENC"]))
+                if "TIME" in fields:
+                    rem = float(fields["TIME"])
+                    self.time_remaining = rem
+                    if self.running:
+                        dur = float(self.current_program["duration"])
+                        self.elapsed_time = max(0.0, dur - rem)
+                if "STAGE" in fields:
+                    stage = int(fields["STAGE"])
+                    prev_stage = self.device_stage
+                    self.device_stage = stage
+                    # Device reports STAGE:1 when running, STAGE:0 when stopped/idle
+                    if stage == 1 and not self.running:
+                        self.running = True
+                        self.coasting = False
+                        if self.run_started_at is None:
+                            self.run_started_at = datetime.now().isoformat(timespec="seconds")
+                        self.update_controls()
+                    elif stage == 0 and self.running:
+                        # Firmware transitioned from running to stopped (timer completed or stopped on hardware)
+                        reason = "Timer completed" if self.time_remaining <= 0 else "Device stopped"
+                        self.finish_run(reason, send_stop_cmd=False)
+            except ValueError as err:
+                print("Telemetry parse warning:", err, raw_line)
+            return
+
+        # 2. Firmware error responses (e.g., ERR SPEED_RANGE)
+        if raw_line.startswith("ERR "):
+            err_msg = raw_line[4:].strip()
+            self.fault = err_msg
+            self.show_message("Device Error", f"Controller reported: {err_msg}")
+            self.update_controls()
+            return
+
+        # 3. Firmware OK responses
+        if raw_line.startswith("OK "):
+            ack = raw_line[3:].strip()
+            if ack == "RESET":
+                self.fault = None
+                self.running = False
+                self.coasting = False
+                self.current_rpm = 0.0
+                self.pwm = 0.0
+                self.elapsed_time = 0.0
+                self.update_controls()
+            elif ack == "STOP":
+                if self.running:
+                    self.finish_run("Manual STOP", send_stop_cmd=False)
+            return
+
+        # 4. STATUS response: STATE <name> SPEED <u16> TIME <lu> RPM <u16>
+        if raw_line.startswith("STATE "):
+            tokens = raw_line.split()
+            try:
+                if "SPEED" in tokens:
+                    self.target_rpm = int(tokens[tokens.index("SPEED") + 1])
+                if "TIME" in tokens:
+                    self.time_remaining = float(tokens[tokens.index("TIME") + 1])
+                if "RPM" in tokens:
+                    self.current_rpm = float(tokens[tokens.index("RPM") + 1])
+            except (ValueError, IndexError):
+                pass
+
+    def read_uart_telemetry(self):
+        """Poll serial buffer and process complete CRLF/LF lines."""
+        if self.uart_serial is None or not self.uart_serial.is_open:
+            return
+        try:
+            while self.uart_serial.in_waiting > 0:
+                raw_line = self.uart_serial.readline().decode("utf-8", errors="ignore").strip()
+                if raw_line:
+                    self.handle_uart_line(raw_line)
+        except Exception as error:
+            print("UART read error:", error)
+            self.close_uart()
+            self.connected = False
+            self.running = False
+            self.coasting = False
+            self.update_controls()
+            self.show_message("UART Disconnected", str(error))
+
     def update_simulation(self, dt):
         dt = min(max(dt, 0), 0.5)
+
+        if not self.simulation_mode:
+            self.read_uart_telemetry()
+
         if self.running and self.connected and not self.fault:
-            difference = self.target_rpm - self.current_rpm
-            self.current_rpm += difference * min(dt * 2, 1)
-            self.pwm = min(100.0, (self.current_rpm / self.target_rpm) * 100) if self.target_rpm else 0.0
-            self.elapsed_time += dt
-            self.max_rpm = max(self.max_rpm, self.current_rpm)
-            if self.elapsed_time >= self.current_program["duration"]:
-                self.finish_run("Timer completed")
+            if self.simulation_mode:
+                difference = self.target_rpm - self.current_rpm
+                self.current_rpm += difference * min(dt * 2, 1)
+                self.pwm = min(100.0, (self.current_rpm / self.target_rpm) * 100) if self.target_rpm else 0.0
+                self.elapsed_time += dt
+                self.time_remaining = max(0.0, self.current_program["duration"] - self.elapsed_time)
+                if self.elapsed_time >= self.current_program["duration"]:
+                    self.finish_run("Timer completed")
+            else:
+                # In UART mode, track elapsed time locally if TIME field wasn't updated, and record peak RPM
+                self.max_rpm = max(self.max_rpm, self.current_rpm)
+            if self.simulation_mode:
+                self.max_rpm = max(self.max_rpm, self.current_rpm)
+
         elif self.coasting:
-            self.current_rpm = max(0.0, self.current_rpm - 500 * dt)
-            self.pwm = 0.0
+            if self.simulation_mode:
+                self.current_rpm = max(0.0, self.current_rpm - 500 * dt)
+                self.pwm = 0.0
+
         else:
-            self.pwm = 0.0
+            if self.simulation_mode:
+                self.pwm = 0.0
 
         if self.running or self.coasting:
             self.graph_time += dt
@@ -810,33 +973,45 @@ class CentrifugeController(App):
             if not self.viewing_saved_run:
                 self.live_graph.set_samples(self.graph_samples)
             self.mini_graph.set_samples(self.graph_samples)
-            if self.coasting and self.current_rpm <= 0:
+            if self.coasting and self.current_rpm <= 5.0:
+                self.current_rpm = 0.0
                 self.coasting = False
                 self.save_completed_run()
                 self.update_controls()
+
         self.refresh_readings()
 
     def refresh_readings(self):
         self.update_graph_follow_button()
+        mode_tag = "Simulation" if self.simulation_mode else f"UART ({self.uart_port_name})"
+        gauge_caption = "SIMULATED SPEED" if self.simulation_mode else f"UART SPEED ({self.uart_port_name})"
+
         self.rpm_label.text = f"Current RPM: {self.current_rpm:.0f}"
-        self.gauge.update(self.current_rpm, self.target_rpm)
+        self.gauge.update(self.current_rpm, self.target_rpm, gauge_caption)
         self.motor_label.text = "Motor: Running" if self.running else ("Motor: Slowing" if self.coasting else "Motor: Idle")
+
         if self.running:
-            self.status_label.text = "RUNNING  |  Simulation mode"
+            self.status_label.text = f"RUNNING  |  {mode_tag}"
             self.status_label.color = GREEN
         elif self.coasting:
-            self.status_label.text = "SLOWING DOWN  |  Simulation mode"
+            self.status_label.text = f"SLOWING DOWN  |  {mode_tag}"
             self.status_label.color = TAN
         elif self.connected:
-            self.status_label.text = "CONNECTED  |  Simulation ready"
+            self.status_label.text = f"CONNECTED  |  {mode_tag}"
             self.status_label.color = GREEN
         else:
-            self.status_label.text = "DISCONNECTED  |  Simulation mode"
+            self.status_label.text = "DISCONNECTED  |  Select port & connect"
             self.status_label.color = RED
+
         self.preset_control_label.text = f"{self.current_program['name']} | {self.target_rpm:,} RPM | {self.current_program['duration']} s"
         self.target_label.text = f"Target RPM: {self.target_rpm:.0f}"
-        self.pwm_label.text = f"PWM: {self.pwm:.1f}%"
-        self.timer_label.text = f"Elapsed: {self.elapsed_time:.1f} s"
+        self.pwm_label.text = f"PWM: {self.pwm:.0f}%" if not self.simulation_mode else f"PWM: {self.pwm:.1f}%"
+
+        if self.simulation_mode:
+            self.timer_label.text = f"Elapsed: {self.elapsed_time:.1f} s"
+        else:
+            self.timer_label.text = f"Rem: {self.time_remaining:.0f} s"
+
         self.fault_label.text = f"Fault: {self.fault or 'None'}"
         if self.viewing_saved_run:
             return
@@ -850,26 +1025,32 @@ class CentrifugeController(App):
     def update_controls(self):
         self.btn_start.disabled = not self.connected or self.running or self.coasting or bool(self.fault)
         self.btn_stop.disabled = not self.running
+        if hasattr(self, "btn_reset"):
+            self.btn_reset.disabled = not self.connected or self.running
+            self.btn_reset.disabled_color = BROWN
+            self.btn_reset.background_disabled_normal = ""
         self.btn_start.disabled_color = BROWN
         self.btn_stop.disabled_color = BROWN
         self.btn_start.background_disabled_normal = ""
         self.btn_stop.background_disabled_normal = ""
-        # Rounded button colors update automatically when disabled.
 
     def show_message(self, title, message):
-        Popup(title=title, content=make_label(message, height=120),
-              size_hint=(0.9, None), height=dp(220)).open()
+        Popup(title=title, content=make_label(message, height=130),
+              size_hint=(0.9, None), height=dp(230)).open()
 
     def confirm_start(self, instance):
         if not self.connected or self.running or self.coasting or self.fault:
             return
+        mode_desc = "simulated centrifuge" if self.simulation_mode else f"centrifuge on {self.uart_port_name}"
         content = BoxLayout(orientation="vertical", padding=dp(10), spacing=dp(8))
-        content.add_widget(make_label("Start the simulated centrifuge?", height=70))
+        content.add_widget(make_label(f"Start the {mode_desc}?", height=70))
         popup = Popup(title="Confirm Start", content=content,
                       size_hint=(0.9, None), height=dp(230))
+
         def proceed(_):
             popup.dismiss()
             self.start_run()
+
         content.add_widget(make_button("Confirm START", proceed, GREEN))
         content.add_widget(make_button("Cancel", lambda *_: popup.dismiss()))
         popup.open()
@@ -880,6 +1061,7 @@ class CentrifugeController(App):
         self.coasting = False
         self.run_started_at = datetime.now().isoformat(timespec="seconds")
         self.elapsed_time = 0.0
+        self.time_remaining = float(self.current_program["duration"])
         self.max_rpm = 0.0
         self.current_rpm = 0.0
         self.graph_samples = []
@@ -891,13 +1073,33 @@ class CentrifugeController(App):
         self.update_graph_follow_button()
         self.refresh_readings()
         self.update_controls()
+
+        # Match firmware uart_command_handler() commands exactly
+        self.send_command(f"SET SPEED {int(self.target_rpm)}")
+        time.sleep(1)
+        self.send_command(f"SET TIME {int(self.current_program['duration'])}")
+        time.sleep(1)
         self.send_command("START")
 
     def stop_run(self, instance):
         if self.running:
-            self.finish_run("Manual STOP")
+            self.finish_run("Manual STOP", send_stop_cmd=True)
 
-    def finish_run(self, reason="Stopped"):
+    def reset_device(self, instance):
+        if self.running:
+            self.show_message("Busy", "Stop the centrifuge before sending RESET.")
+            return
+        self.fault = None
+        self.coasting = False
+        self.current_rpm = 0.0
+        self.pwm = 0.0
+        self.elapsed_time = 0.0
+        self.time_remaining = float(self.current_program["duration"])
+        self.send_command("RESET")
+        self.update_controls()
+        self.refresh_readings()
+
+    def finish_run(self, reason="Stopped", send_stop_cmd=True):
         if not self.running:
             return
         self.running = False
@@ -911,7 +1113,8 @@ class CentrifugeController(App):
             "fault": self.fault or "None",
             "stop_reason": reason,
         }
-        self.send_command("STOP")
+        if send_stop_cmd:
+            self.send_command("STOP")
         self.update_controls()
 
     def save_completed_run(self):
@@ -942,8 +1145,11 @@ class CentrifugeController(App):
             duration = int(self.profile_duration_input.text)
             if not name or rpm <= 0 or duration <= 0:
                 raise ValueError
+            if rpm > self.MAX_SAFE_RPM:
+                self.show_message("Speed Out of Range", f"Firmware max speed is {self.MAX_SAFE_RPM} RPM.")
+                return
         except ValueError:
-            self.show_message("Invalid Profile", "Enter a name, positive RPM and duration.")
+            self.show_message("Invalid Profile", f"Enter a name, RPM (1-{self.MAX_SAFE_RPM}), and positive duration.")
             return
         if self.running or self.coasting:
             self.show_message("Busy", "Wait for the current run to finish.")
@@ -960,7 +1166,10 @@ class CentrifugeController(App):
                     self.show_message("Busy", "Stop the current run before loading a profile.")
                     return
                 self.current_program = profile.copy()
-                self.target_rpm = profile["rpm"]
+                self.target_rpm = min(self.MAX_SAFE_RPM, int(profile["rpm"]))
+                if self.connected and not self.simulation_mode:
+                    self.send_command(f"SET SPEED {int(self.target_rpm)}")
+                    self.send_command(f"SET TIME {int(self.current_program['duration'])}")
                 self.refresh_profiles()
                 self.refresh_readings()
                 self.go_to("control")
@@ -971,7 +1180,7 @@ class CentrifugeController(App):
         if not self.run_history:
             self.show_message("No Runs", "There are no completed runs to export.")
             return
-        path = os.path.join(self.user_data_dir, "runs_export.csv")
+        path = os.path.join(self.storage_dir, "runs_export.csv")
         columns = ["timestamp", "profile", "target_rpm", "max_rpm", "duration_seconds", "fault"]
         try:
             with open(path, "w", newline="", encoding="utf-8") as file:
@@ -981,25 +1190,70 @@ class CentrifugeController(App):
         except OSError as error:
             self.show_message("Export Error", str(error))
             return
-        self.show_message("CSV Exported", f"Saved to app data:\n{path}")
+        self.show_message("CSV Exported", f"Saved to: {path}")
 
-    def connect_bluetooth(self, instance):
-        # Simulation only; no physical connection
-        self.connected = True
+    def connect_transport(self, instance):
+        if platform == "android":
+            self.simulation_mode = True
+            self.connected = True
+            self.btn_connect.text = "Reconnect Simulation"
+            self.update_controls()
+            self.refresh_readings()
+            return
 
-        self.status_label.text = "CONNECTED  |  Simulation ready"
-        self.status_label.color = GREEN
+        self.close_uart()
+        selected_port = self.port_spinner.text if hasattr(self, "port_spinner") else ""
 
-        self.btn_connect.text = "Reconnect Simulation"
+        if serial is None:
+            self.simulation_mode = True
+            self.connected = True
+            self.btn_connect.text = "Reconnect Simulation"
+            self.show_message("pyserial Not Found", "Install pyserial (`pip install pyserial`) to use UART. Running in simulation mode.")
+            self.update_controls()
+            self.refresh_readings()
+            return
+
+        if not selected_port or selected_port.startswith("Simulation") or selected_port == "Select COM Port":
+            self.simulation_mode = True
+            self.connected = True
+            self.btn_connect.text = "Reconnect Simulation"
+            self.update_controls()
+            self.refresh_readings()
+            return
+
+        try:
+            self.uart_serial = serial.Serial(selected_port, baudrate=self.UART_BAUD, timeout=0.05)
+            self.uart_port_name = selected_port
+            self.simulation_mode = False
+            self.connected = True
+            self.fault = None
+            self.btn_connect.text = f"Reconnect ({selected_port})"
+            # Sync current preset & query initial status upon connect
+            self.send_command(f"SET SPEED {int(self.target_rpm)}")
+            self.send_command(f"SET TIME {int(self.current_program['duration'])}")
+            self.send_command("STATUS")
+        except Exception as error:
+            self.uart_serial = None
+            self.uart_port_name = None
+            self.simulation_mode = True
+            self.connected = False
+            self.show_message("UART Connection Error", f"Could not open {selected_port}: {error}")
 
         self.update_controls()
+        self.refresh_readings()
 
     def send_command(self, command):
-        # No physical Bluetooth transmission
-        print(
-            "[SIMULATOR SENT TO UART] -> "
-            + command.strip()
-        )
+        clean_cmd = command.strip()
+        if not self.simulation_mode and self.uart_serial is not None and self.uart_serial.is_open:
+            try:
+                self.uart_serial.write((clean_cmd + "\n").encode("utf-8"))
+                print(f"[UART TX -> {self.uart_port_name}] {clean_cmd}")
+            except Exception as error:
+                print("UART write error:", error)
+                self.show_message("UART Write Error", str(error))
+        else:
+            print(f"[SIMULATOR SENT TO UART] -> {clean_cmd}")
+
 
 if __name__ == '__main__':
     CentrifugeController().run()
