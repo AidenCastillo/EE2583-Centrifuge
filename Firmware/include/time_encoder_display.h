@@ -30,13 +30,13 @@ static void time_encoder_display(unsigned char oled_addr, unsigned long duration
 #endif
     displayed_duration = duration_s;
 #if OLED_COMPACT_UI
-    sprintf(text, "TIME %lu s", duration_s);
+    sprintf(text, "TIME %lu", duration_s);
     if (running) {
         text[0] = 'L'; text[1] = 'E'; text[2] = 'F'; text[3] = 'T';
     }
     OLED_PrintCentered(oled_addr, 0, text);
 #else
-    sprintf(text, "SET TIME:%10lu s", duration_s);
+    sprintf(text, "SET TIME:%10lu  ", duration_s);
     I2C_OLED_Pos(oled_addr, 1, 0);
     OLED_PrintString(oled_addr, text);
 #endif

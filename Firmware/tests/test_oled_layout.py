@@ -35,6 +35,10 @@ static void i2c_Stop(void) {
     }
 }
 #include "i2c_OLED.h"
+struct { unsigned char GIE; } INTCONbits;
+volatile unsigned long time_remaining_s;
+#include "state.c"
+#include "time_encoder_display.h"
 
 static void expect_text(unsigned int row, unsigned int col, const char *text) {
     for (; *text; ++text, col += 6) {
@@ -50,7 +54,7 @@ static void expect_centered(unsigned int row, const char *text) {
     if (length > 18) length = 18;
     memcpy(expected + (18 - length) / 2, text, length);
     expect_text(row, 10, expected);
-    assert(column == 118);
+    assert(column == 128);
     for (unsigned int col = 0; col < 128; ++col)
         if (col < 10 || col >= 118) assert(screen[row][col] == 0);
 }
@@ -59,9 +63,21 @@ int main(void) {
     I2C_OLED_Init(0x3c); assert(scroll_disabled == 1);
     OLED_Clear(0x3c);
 #if OLED_COMPACT_UI
-    OLED_PrintCentered(0x3c, 0, "TIME 120 s"); expect_centered(0, "TIME 120 s");
-    OLED_PrintCentered(0x3c, 0, "LEFT 9 s"); expect_centered(0, "LEFT 9 s");
-    OLED_PrintCentered(0x3c, 0, "LEFT 0 s"); expect_centered(0, "LEFT 0 s");
+    memset(screen[0], 0xff, sizeof(screen[0])); // Stale pixels across the whole row.
+    time_encoder_display(0x3c, 120); expect_centered(0, "TIME 120");
+    centrifuge_state = CENTRIFUGE_RUNNING;
+    time_remaining_s = 120;
+    time_encoder_display(0x3c, 120); expect_centered(0, "LEFT 120");
+    time_remaining_s = 99;
+    time_encoder_display(0x3c, 120); expect_centered(0, "LEFT 99");
+    time_remaining_s = 9;
+    time_encoder_display(0x3c, 120); expect_centered(0, "LEFT 9");
+    time_remaining_s = 0;
+    time_encoder_display(0x3c, 120); expect_centered(0, "LEFT 0");
+    centrifuge_state = CENTRIFUGE_IDLE;
+    time_encoder_display(0x3c, 120); expect_centered(0, "TIME 120");
+    OLED_PrintCentered(0x3c, 0, "LEFT 9"); expect_centered(0, "LEFT 9");
+    OLED_PrintCentered(0x3c, 0, "LEFT 0"); expect_centered(0, "LEFT 0");
     OLED_PrintCentered(0x3c, 0, "123456789012345678901234");
     expect_centered(0, "123456789012345678901234");
     display_Encoder_Setting(0x3c, 4500, 1000); expect_centered(6, "CLICK TO SET");

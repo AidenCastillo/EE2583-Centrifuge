@@ -246,8 +246,8 @@ void OLED_Clear(unsigned char Slave) {
     }
 }
 // 18 six-pixel characters occupy columns 10..117: ten pixels of margin on
-// either side. Pad inside that field to erase old digits without writing past
-// the right edge or leaving remnants when the text changes length.
+// either side. Rewrite all 128 columns, including both margins, so older
+// labels and digits cannot leave remnants outside the centered text field.
 #if OLED_COMPACT_UI
 static void OLED_PrintCentered(unsigned char slave, unsigned char page, const char *text) {
     char row[19];
@@ -259,8 +259,22 @@ static void OLED_PrintCentered(unsigned char slave, unsigned char page, const ch
     start = (18 - length) / 2;
     for (i = 0; i < length; i++) row[start + i] = text[i];
     row[18] = '\0';
-    I2C_OLED_Pos(slave, page, 10);
-    OLED_PrintString(slave, row);
+    I2C_OLED_Pos(slave, page, 0);
+    i2c_Start();
+    i2c_Address(slave, I2C_WRITE);
+    i2c_Write(0x40);
+    for (i = 0; i < 128; i++) {
+        unsigned char pixels = 0;
+        if (i >= 10 && i < 118) {
+            unsigned char offset = i - 10;
+            unsigned char glyph_column = offset % 6;
+            char c = row[offset / 6];
+            if (c < 32 || c > 126) c = '?';
+            if (glyph_column < 5) pixels = Font5x7[c - 32][glyph_column];
+        }
+        i2c_Write(pixels);
+    }
+    i2c_Stop();
 }
 #endif
 

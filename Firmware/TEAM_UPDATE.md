@@ -1,103 +1,85 @@
-# Timing encoder update for the team
+# Duo encoder integration and hardware test report
 
-**Branch:** `feature/time-encoder`
+Branch: `duo-encoder`
 
-**Updated:** November 13, 2026
+Updated: November 14, 2026
 
-This update adds a second rotary encoder for run duration, makes the OLED easier
-to read, and makes the timed portion of a run begin after the motor reaches its
-selected speed. The goal was to extend the working controls without replacing
-the existing button handling or motor controller. Software checks and the hardware feedback
-described below were used to assess the changes.
+## Integration with master
 
-## What the operator will notice
+This branch includes master through `0aa8006` and adapts the second rotary
+encoder to master's shared run configuration and state machine.
 
-The speed knob still selects speed in 100-RPM steps. Its existing button still
-confirms the speed and starts the run using the same behavior as before.
+Both knobs have one public interface, `include/encoder.h`, and one implementation,
+`include/encoder.c`, following master's separation of declarations and code.
+The separate `time_encoder.h` has been removed. Each knob has its own decoding
+state and uses the shared quadrature decoder. Display formatting stays separate
+in `include/time_encoder_display.h`.
 
-The second knob selects duration in five-second steps, from 30 seconds to two
-minutes. It wraps in both directions: one step above 120 seconds selects 30,
-and one step below 30 selects 120. Duration changes take effect immediately
-while stopped. Turning the timing knob during a run does nothing, and those
-turns are not applied after the run ends. Its pushbutton is not connected.
+The speed knob edits the shared speed setting. The timing knob edits the shared
+duration through `config_get_duration()` and `config_set_duration()`.
+`centrifuge_start()` copies the settings into the active run configuration.
+The timing knob selects 30–120 seconds in wrapping five-second steps. Movement
+while RUNNING is discarded rather than applied after stopping.
 
-The compact OLED screen now shows selected time while stopped, time left while
-running, selected speed, and measured speed. `SET*` marks a speed that has not
-yet been confirmed. Text is centered with margins, and each update clears old
-digits so values do not run into the edge of the display. The older detailed
-screen is still available through a setting in `config.h`.
+Master owns the run states and countdown. The countdown starts when the run
+enters RUNNING; the earlier branch's independent wait-until-at-speed timer has
+been removed. Master's UART command protocol is retained.
 
-## When the countdown starts
+## Hardware results reported by Fielding
 
-Previously, the run duration started counting down immediately after START.
-It now waits until measured speed is within 50 RPM of the target, then counts
-down the full selected duration. Spin-up therefore does not use up the intended
-run time. The screen and the decision to end the run use the same countdown.
-This works for both the physical start button and START from the computer.
+Both encoder controls have been exercised on the physical setup and were
+reported to work well after integration with master. UART telemetry from the
+PIC to the Linux laptop remains readable while the controls are adjusted.
+No interference with UART reading was observed during those manual checks.
+This is an observation from the tests performed, not a claim that every possible
+simultaneous-input or sustained-load case has been tested.
 
-Once the countdown starts, a later speed dip does not pause it. Pressing START
-again reloads the duration and waits for speed again. If the motor never reaches
-the target, the countdown does not begin. An automatic spin-up timeout has not
-been added; that remains a team decision and follow-up task.
+UART commands from the laptop to the PIC are **not working on Fielding's setup**:
+commands such as `STATUS` produce no reply or observed setting change, while
+outgoing telemetry continues to work. The Linux serial port used is
+`/dev/ttyACM0`. The root cause has not been established, and this report does
+not attribute it to either contributor. Further UART diagnosis is left to the
+teammate responsible for that code. Hardware START/STOP through UART and Android
+hardware control are therefore not verified.
 
-## Wiring changes
+## UART software investigation
 
-| Connection | PIC signal |
-| --- | --- |
-| New timing knob CLK / A | RA0 |
-| New timing knob DT / B | RA2 |
-| New timing knob common / ground | MCU ground |
-| New timing knob switch | Leave disconnected |
-| LED previously on RA2 | Move to RC2, keeping its resistor |
-| Existing brake input | Keep on RB7 |
+The receive ISR, command parser, UART setup, and RC4/RC5 UART routing match
+master; encoder integration did not change those paths. Host tests exercise the
+actual ISR and command-handler code from both `origin/master` and the working
+branch. Both pass command reception and dispatch for speed/time settings,
+START, STATUS, STOP, RESET, and recovery after a simulated receive overrun.
+These register-mock tests cannot establish whether bytes reach the real PIC RX
+pin or reproduce all interrupt timing on hardware.
 
-RA0 was the old brake **output** assignment. That output was removed to free
-the pin; the brake **input** on RB7 was retained. The speed knob, its button,
-OLED, tachometer, motor PWM and serial wiring otherwise stay as before.
-These are signal names, not physical pin numbers. The full pin table is in
-[the wiring guide](TIME_ENCODER.md).
+Master commit `8fa188a` changed the speed command from `TARGET:1000` to
+`SET SPEED 1000`. Current commands require a carriage return or newline.
+Old commands are silently ignored. `STATUS` is supported in the current code,
+so the reported lack of a STATUS reply still needs investigation.
 
-## How this fits with the existing work
+## Latest display correction
 
-Both knobs now share one decoding routine, with separate state for each knob.
-That avoids maintaining two copies of the same logic. The timing display is
-separate from the timing input, so changing the screen does not require changing
-how the knob works.
+Fielding reported a leftover seconds letter on the countdown row. The latest
+build removes the seconds suffix entirely: labels are now `TIME 60` and
+`LEFT 59`. Every centered row redraw overwrites all 128 columns, including the
+margins, to erase old letters and digits. Tests begin with stale pixels across
+the row and check the rendered output through countdown digit changes.
 
-Aiden's existing button logic, motor-control calculations, preset storage and
-brake handling were retained. The main program gained the small connections
-needed to read the timing encoder and draw its value. The requested change to
-when run timing begins also required updating both START paths and the existing
-timer handling. It is a change to run behavior, not just a display change.
+This latest display correction is software-tested and built, but still needs
+confirmation after flashing the new image to the board.
 
-The Python desktop controller itself was not edited. A Linux launcher was added
-so it can use the existing Arduino serial bridge on `/dev/ttyACM0` instead of its
-hardcoded Windows port. Opening the application does not send START.
+## Software validation
 
-## Settings the team may need
+The following checks pass:
 
-Near the top of `include/config.h`:
+- `python3 tests/test_time_encoder.py`
+- `python3 tests/test_encoder_regression.py`
+- `python3 tests/test_oled_layout.py`
+- `python3 tests/test_run_timer.py`
+- `python3 tests/test_uart.py`
+- XC8 firmware build for PIC16F1829
 
-- `OLED_COMPACT_UI`: `1` selects the compact screen; `0` restores the detailed
-  screen. Remaining time is shown in compact mode.
-- `TIME_ENCODER_DIRECTION`: switch between `1` and `-1` if the timing knob turns
-  the wrong way. The current setting is `1` after hardware feedback.
-
-Rebuild and program the PIC after changing either setting. PWM inversion and
-the speed knob's direction settings are independent of the timing direction.
-
-## What has been checked
-
-The firmware builds, and software tests cover knob direction, wrapping, contact
-bounce, separate operation of both knobs, countdown behavior and display bounds.
-The shared speed decoder was also compared against the previous implementation
-using the same input sequences and button samples.
-
-Fielding reported that the knobs and the centered display were working well on
-hardware. The latest change that waits for target speed before counting down
-still needs confirmation on the actual motor. Desktop-controller communication
-and simultaneous serial/knob stress testing also need to be recorded.
-
-See [PROJECT_OVERVIEW.md](PROJECT_OVERVIEW.md) for the overall project summary and
-[SESSION_CHANGES.md](SESSION_CHANGES.md) for the detailed change record and Linux
-controller launch instructions.
+The CMake override in `cmake/Firmware/default/user.cmake` includes master's
+separate encoder, state, UART, and I2C source files. Timing encoder wiring is
+RA0 for CLK and RA2 for DT; the former RA2 LED moves to RC2. The existing speed
+knob and UART signal assignments are retained.
