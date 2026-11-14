@@ -9,6 +9,8 @@
 #include "include/pwm.h"
 #include "include/uart.h"
 #include "include/encoder.h"
+#include "include/time_encoder.h"
+#include "include/time_encoder_display.h"
 
 // CONFIG1
 #pragma config FOSC = INTOSC    // Oscillator Selection (INTOSC oscillator
@@ -51,7 +53,7 @@ volatile unsigned char tach_flag = 0;
 // Streamlined Control Flags
 volatile unsigned char is_running = 0; // 0 = IDLE, 1 = RUNNING
 unsigned long active_duration_s = 60;
-unsigned long time_remaining_s = 0;
+volatile unsigned long time_remaining_s = 0;
 
 void timer1_init(void) {
     // T1CON: Clock source Fosc/4 (1MHz), 1:2 Prescaler (500kHz ticker), Timer1 ON
@@ -81,6 +83,9 @@ void __interrupt() ISR(void) {
           (port_b_ioc_flags & (1 << 5)) != 0) {
           encoder_isr();
       }
+      if (port_a_ioc_flags & TIME_ENCODER_PIN_MASK) {
+          time_encoder_isr();
+      }
 
       // IOCIF is shared by all IOC pins and must be cleared after their
       // individual flags have been handled.
@@ -97,10 +102,8 @@ void __interrupt() ISR(void) {
         
         if (timer_100ms_ticks >= 10) { 
             timer_100ms_ticks = 0; 
-            if (is_running && time_remaining_s > 0) {
-                time_remaining_s--;
-            }
         }
+        run_timer_tick_100ms();
         PIR1bits.TMR1IF = 0;
     }
 
@@ -142,6 +145,7 @@ int main(){
     /*Clock and Pin Configuration*/
     clockAndpin_config();
     encoder_init();
+    time_encoder_init();
     
     /*USART CONFIG*/
     usartConfig();
@@ -154,8 +158,10 @@ int main(){
     I2C_OLED_Init(OLED_ADDR);
     OLED_Clear(OLED_ADDR);
 
+#if !OLED_COMPACT_UI
     I2C_OLED_Pos(OLED_ADDR, 0, 0);
     OLED_PrintString(OLED_ADDR, "--- CENTRIFUGE ---");
+#endif
 
     INTCONbits.INTF = 0; // Clear the external interrupt flag
     INTCONbits.INTE = 0; // Disable the external interrupt (RA2)
@@ -174,6 +180,9 @@ int main(){
             uart_command_handler();
         }
 
+        time_encoder_update();
+        time_encoder_display(OLED_ADDR, active_duration_s);
+
         if (encoder_update() != 0) {
             display_Encoder_Setting(OLED_ADDR, encoder_target_rpm, target_rpm);
             encoder_display_hold_ticks = ENCODER_DISPLAY_HOLD_TICKS;
@@ -186,8 +195,7 @@ int main(){
                 if (active_duration_s == 0) {
                     active_duration_s = 60;
                 }
-                time_remaining_s = active_duration_s;
-                is_running = 1;
+                run_timer_start(active_duration_s);
             } else {
                 encoder_display_hold_ticks = 0;
             }
@@ -215,6 +223,7 @@ int main(){
                         rpm = (unsigned int)(((unsigned long)rpm * 85 + (unsigned long)instant_rpm * 15) / 100);
                     }
                 smart_fan_control();
+                run_timer_check_speed(target_rpm, rpm);
                 }
 
                 if (time_remaining_s == 0) {

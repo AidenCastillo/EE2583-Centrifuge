@@ -3,6 +3,7 @@
 #include <string.h>
 
 #include "preset.h"
+#include "run_timer.h"
 
 /*Serial Configuration*/
 #define BAUD 9600   //Bits per second transfer rate
@@ -27,7 +28,7 @@ extern volatile unsigned char is_running;
 extern unsigned int profile_target;
 extern unsigned int target_rpm;
 extern unsigned long active_duration_s;
-extern unsigned long time_remaining_s;
+extern volatile unsigned long time_remaining_s;
 
 
 static void clockAndpin_config(){
@@ -35,22 +36,28 @@ static void clockAndpin_config(){
     INTCON      = 0;     // Disable interrupts execution until setup is done
     OPTION_REG  = 0XC5;  // Set up timer 0
     
-    // TRISA Configuration: 0x14 = 0b00010100
-    // RA5=Input(Tachometer), RA2=Output(LED), RA1=Output(Buzzer), RA0=Output(E-BRAKE-signal)
-    // RB7=Input(E-BRAKE-Input) 
-    TRISA       = 0X20;  // RA5 input, RA2 output, RA1 output
+    // RA5=Input(Tachometer), RA1=Output(Buzzer).
+    // RA0/RA2 are reserved inputs for the duration encoder CLK/DT.
+    // The former RA2 LED output is now RC2 (no interrupt-on-change).
+    // RB7 remains the active-low E-BRAKE input.
+    TRISA       = 0X25;  // RA5, RA2 and RA0 inputs; RA1 output
     TRISB       = 0X80;  // RB7 input
-    TRISC       = 0X20;  // RC5 input
+    TRISC       = 0X20;  // RC5 input; RC2 LED output
     
     PORTA       = 0;
-    LATA        = (1<<2) | (1<<1) | (1<<0);  // RA2 high, RA1 high, RA0 high
-    LATC        = (1<<6);         // RC6 (LED) high
+    LATA        = (1<<1);         // RA1 high
+    LATC        = (1<<6) | (1<<2); // Existing RC6 LED and relocated RC2 LED high
     
     ANSELA      = 0X00; 
     ANSELB      = 0X00; 
     ANSELC      = 0X00; 
     
     // Interrupt on change
+    // Start RA0/RA2 IOC disabled; time_encoder_init() enables it after setup.
+    IOCAPbits.IOCAP0 = 0;
+    IOCANbits.IOCAN0 = 0;
+    IOCAPbits.IOCAP2 = 0;
+    IOCANbits.IOCAN2 = 0;
     IOCBP       = 0x00; // Disable Port B positive edge
     IOCBN       = 0x00; // Disable Port B negative edge
     
@@ -101,7 +108,7 @@ void uart_command_handler(void) {
     extern unsigned int profile_target;
     extern unsigned int target_rpm;
     extern unsigned long active_duration_s;
-    extern unsigned long time_remaining_s;
+    extern volatile unsigned long time_remaining_s;
     extern unsigned int encoder_target_rpm;
     unsigned long requested_target;
 
@@ -151,10 +158,9 @@ void uart_command_handler(void) {
         if (profile_target == 0) profile_target = 1000; 
         if (active_duration_s == 0) active_duration_s = 60;
 
-        time_remaining_s = active_duration_s;
         target_rpm = profile_target;
         encoder_target_rpm = profile_target;
-        is_running = 1; // Arms the motor loop using the staged profile target
+        run_timer_start(active_duration_s);
     }
 
     else if (strstr(rx_buffer, "STOP") != NULL || strstr(rx_buffer, "RESET") != NULL) {

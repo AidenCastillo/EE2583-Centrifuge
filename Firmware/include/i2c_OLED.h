@@ -1,5 +1,6 @@
 #ifndef I2C_OLED_H
 #define I2C_OLED_H
+#include "config.h"
 //  i2c_OLED.h
 
 #define I2C_WRITE 0
@@ -136,11 +137,11 @@ void I2C_OLED_BLoff(unsigned char Slave, char Disp){
 }
 
 //I2C_OLED_Init() sets up the OLED, ready, turned on, 4 bit 2 line mode and cleared @ home
-// Thanks Chat for the initialization sequence
 // TODO: Clean up the initialization for what doesn't need to be set.
 static void I2C_OLED_Init(unsigned char Slave) {
     // Sequence to turn on the onboard charge pump and map pixels properly
     I2C_OLED_Command(Slave, 0xAE); // Turn display off
+    I2C_OLED_Command(Slave, 0x2E); // Deactivate scrolling, including after MCU-only reset
     I2C_OLED_Command(Slave, 0xD5); // Set display clock divide ratio
     I2C_OLED_Command(Slave, 0x80); // Suggested ratio
     I2C_OLED_Command(Slave, 0xA8); // Set multiplex ratio
@@ -244,11 +245,37 @@ void OLED_Clear(unsigned char Slave) {
         i2c_Stop();
     }
 }
+// 18 six-pixel characters occupy columns 10..117: ten pixels of margin on
+// either side. Pad inside that field to erase old digits without writing past
+// the right edge or leaving remnants when the text changes length.
+#if OLED_COMPACT_UI
+static void OLED_PrintCentered(unsigned char slave, unsigned char page, const char *text) {
+    char row[19];
+    unsigned char length = 0;
+    unsigned char i;
+    unsigned char start;
+    while (length < 18 && text[length] != '\0') length++;
+    for (i = 0; i < 18; i++) row[i] = ' ';
+    start = (18 - length) / 2;
+    for (i = 0; i < length; i++) row[start + i] = text[i];
+    row[18] = '\0';
+    I2C_OLED_Pos(slave, page, 10);
+    OLED_PrintString(slave, row);
+}
+#endif
+
 void display_RPM_Display(unsigned char Slave,
                          unsigned int target,
                          unsigned int current) {
     char buffer[22];
 
+#if OLED_COMPACT_UI
+    sprintf(buffer, "SET %4u RPM", target);
+    OLED_PrintCentered(Slave, 2, buffer);
+    sprintf(buffer, "NOW %4u RPM", current);
+    OLED_PrintCentered(Slave, 4, buffer);
+    OLED_PrintCentered(Slave, 6, "");
+#else
     unsigned int raw_hardware_duty =
         (CCPR2L << 2) | ((CCP2CON >> 4) & 0x03);
 
@@ -272,6 +299,7 @@ void display_RPM_Display(unsigned char Slave,
     I2C_OLED_Pos(Slave, 6, 0);
     sprintf(buffer, "DRIVE:   %3d%%    ", duty_percent);
     OLED_PrintString(Slave, buffer);
+#endif
 }
 
 void display_Encoder_Setting(unsigned char Slave,
@@ -279,6 +307,15 @@ void display_Encoder_Setting(unsigned char Slave,
                              unsigned int current_target) {
     char buffer[22];
 
+#if OLED_COMPACT_UI
+    extern unsigned int rpm;
+    (void)current_target;
+    sprintf(buffer, "SET*%4u RPM", encoder_target);
+    OLED_PrintCentered(Slave, 2, buffer);
+    sprintf(buffer, "NOW %4u RPM", rpm);
+    OLED_PrintCentered(Slave, 4, buffer);
+    OLED_PrintCentered(Slave, 6, "CLICK TO SET");
+#else
     I2C_OLED_Pos(Slave, 2, 0);
     sprintf(buffer, "SET:     %4d RPM", encoder_target);
     OLED_PrintString(Slave, buffer);
@@ -289,6 +326,7 @@ void display_Encoder_Setting(unsigned char Slave,
 
     I2C_OLED_Pos(Slave, 6, 0);
     OLED_PrintString(Slave, "PRESS TO CONFIRM ");
+#endif
 }
 
 #endif

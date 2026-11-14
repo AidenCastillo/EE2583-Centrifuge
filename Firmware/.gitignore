@@ -1,0 +1,3 @@
+# Keep the local planning document out of branch commits.
+/PROJECT_STATUS.md
+__pycache__/
