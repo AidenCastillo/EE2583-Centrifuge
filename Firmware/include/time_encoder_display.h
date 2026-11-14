@@ -3,6 +3,7 @@
 
 #include <stdio.h>
 #include "config.h"
+#include "state.h"
 #include "i2c_OLED.h"
 
 // Display only: no GPIO reads, decoding, setting changes or run control.
@@ -11,10 +12,9 @@ static void time_encoder_display(unsigned char oled_addr, unsigned long duration
     static unsigned long displayed_duration = 0;
     char text[22];
 #if OLED_COMPACT_UI
-    extern volatile unsigned char is_running;
     extern volatile unsigned long time_remaining_s;
     static unsigned char displayed_running = 255;
-    unsigned char running = is_running;
+    unsigned char running = centrifuge_state == CENTRIFUGE_RUNNING;
     if (running) {
         // Timer1 changes this multi-byte value. Snapshot it atomically on the
         // 8-bit PIC, then restore interrupts before formatting or I2C work.

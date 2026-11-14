@@ -1,3 +1,18 @@
+## Integration with master
+
+Both knobs now use `include/encoder.h`, with implementation in `include/encoder.c`.
+`encoder_init()` initializes both knobs. The timing knob on RA0/RA2 updates
+`config_get_duration()` / `config_set_duration()` from the shared state module.
+`centrifuge_start()` snapshots that setting into the active run configuration.
+Movement while RUNNING is discarded. The range remains 30–120 seconds in
+five-second wrapping steps. The OLED shows the staged time when stopped and
+`time_remaining_s` while running.
+
+Master owns the countdown: it begins in CENTRIFUGE_RUNNING, without the former
+at-speed gate. The old independent run_timer.h is removed. The CMake user.cmake
+adds master's separate encoder, state, UART, and I2C source files to the build.
+The notes below describe the earlier implementation where they differ.
+
 # Timing encoder wiring and test
 
 Use PIC signal names below; locate the matching pins for your board/package.

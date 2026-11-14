@@ -27,18 +27,21 @@ static void I2C_OLED_Pos(unsigned char a, unsigned char p, unsigned char c) {
 static void OLED_PrintString(unsigned char a, const char *s) {
     assert(a == 0x3c); strcpy(displayed, s);
 }
-#include "encoder.h"
+#include "encoder.c"
 #include "time_encoder.h"
 #include "time_encoder_display.h"
 #include "original_speed.h"
 #include "original_time.h"
-unsigned int target_rpm, encoder_target_rpm, original_encoder_target_rpm;
+#include "state.c"
+#define encoder_target_rpm edit_config.target_rpm
+#define active_duration_s edit_config.duration_s
+unsigned int target_rpm, original_encoder_target_rpm;
 volatile unsigned char timer_100ms_ticks, is_running;
 volatile unsigned long time_remaining_s;
-unsigned long active_duration_s = 60, original_active_duration_s = 60;
+unsigned long original_active_duration_s = 60;
 
 static void compare_speed(void) {
-    assert(encoder_update() == original_encoder_update());
+    assert(encoder_update() == (uint8_t)original_encoder_update());
     assert(encoder_target_rpm == original_encoder_target_rpm);
     assert(target_rpm == 1234); // Neither version commits the controller target.
 }
@@ -95,6 +98,7 @@ int main(void) {
         random = (random * 1664525UL + 1013904223UL) & 0xffffffffUL;
         unsigned char state = (random >> 12) & 3;
         is_running = (unsigned char)((i / 137) & 1);
+        centrifuge_state = is_running ? CENTRIFUGE_RUNNING : CENTRIFUGE_IDLE;
         PORTA = (unsigned char)(((state >> 1) & 1) | ((state & 1) << 2));
         time_encoder_isr(); original_time_encoder_isr();
         if (i % 5 == 0) {

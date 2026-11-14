@@ -8,10 +8,15 @@ import tempfile
 
 INCLUDE = Path(__file__).resolve().parents[1] / "include"
 MOCK_XC = r"""
-extern unsigned char PORTA, ANSELA, TRISA, WPUA, IOCAP, IOCAN;
+#ifndef MOCK_XC_H
+#define MOCK_XC_H
+unsigned char PORTA, PORTB, PORTC, ANSELA, ANSELB, ANSELC;
+unsigned char TRISA, TRISB, TRISC, WPUA, IOCAF, IOCBF, IOCAP, IOCAN, IOCBP, IOCBN;
 struct { unsigned char nWPUEN; } OPTION_REGbits;
 struct { unsigned char GIE, IOCIE; } INTCONbits;
+struct { unsigned char WPUC0; } WPUCbits;
 struct { unsigned char IOCAF0, IOCAF2, IOCAF4, IOCAF5; } IOCAFbits;
+#endif
 """
 SOURCE = r"""
 #include <assert.h>
@@ -36,12 +41,14 @@ static void OLED_PrintCentered(unsigned char addr, unsigned char page, const cha
     OLED_PrintString(addr, text);
 }
 #endif
-#include "time_encoder.h"
+#include "encoder.c"
+#include "state.c"
+#define active_duration_s edit_config.duration_s
 #include "time_encoder_display.h"
-unsigned char PORTA, ANSELA, TRISA, WPUA, IOCAP, IOCAN;
+volatile unsigned char timer_100ms_ticks;
 volatile unsigned char is_running;
 volatile unsigned long time_remaining_s;
-unsigned long active_duration_s = 60;
+
 
 static void edge(unsigned char state) {
     PORTA = (unsigned char)(((state >> 1) & 1) | ((state & 1) << 2));
@@ -82,10 +89,10 @@ int main(void) {
     time_encoder_update(); assert(active_duration_s == 80);
     // A queued edit is dropped if START occurs before the next service call.
     click(TIME_ENCODER_DIRECTION);
-    is_running = 1; time_encoder_update();
+    is_running = 1; centrifuge_state = CENTRIFUGE_RUNNING; time_encoder_update();
     for (int i = 0; i < 25; ++i) click(TIME_ENCODER_DIRECTION);
     time_encoder_update();
-    is_running = 0; time_encoder_update();
+    is_running = 0; centrifuge_state = CENTRIFUGE_IDLE; time_encoder_update();
     assert(active_duration_s == 80);
     adjust(1); assert(active_duration_s == 85);
     // Loading a remote duration alone does not clamp or rewrite it.
@@ -96,7 +103,7 @@ int main(void) {
     time_encoder_update(); time_encoder_display(0x3c, active_duration_s); assert(draws == 2 && strstr(last_text, "30"));
 #if OLED_COMPACT_UI
     // START redraws the label even when selection and remaining time agree.
-    is_running = 1; time_remaining_s = 30; INTCONbits.GIE = 1;
+    is_running = 1; centrifuge_state = CENTRIFUGE_RUNNING; time_remaining_s = 30; INTCONbits.GIE = 1;
     time_encoder_display(0x3c, active_duration_s);
     assert(draws == 3 && strstr(last_text, "LEFT") && INTCONbits.GIE == 1);
     time_encoder_display(0x3c, active_duration_s); assert(draws == 3);
@@ -107,15 +114,25 @@ int main(void) {
     INTCONbits.GIE = 0; time_remaining_s = 0;
     time_encoder_display(0x3c, active_duration_s);
     assert(draws == 5 && strstr(last_text, "LEFT") && INTCONbits.GIE == 0);
-    is_running = 0;
+    is_running = 0; centrifuge_state = CENTRIFUGE_IDLE;
     time_encoder_display(0x3c, active_duration_s);
     assert(draws == 6 && strstr(last_text, "TIME") && strstr(last_text, "30"));
 #else
-    is_running = 1; time_remaining_s = 29;
+    is_running = 1; centrifuge_state = CENTRIFUGE_RUNNING; time_remaining_s = 29;
     time_encoder_display(0x3c, active_duration_s);
     assert(draws == 2 && strstr(last_text, "SET TIME"));
 #endif
     assert(IOCAFbits.IOCAF4 && IOCAFbits.IOCAF5);
+    // START snapshots the knob setting; later remote edits cannot change it.
+    active_duration_s = 75;
+    config_set_speed(1500);
+    centrifuge_start();
+    assert(active_get_duration() == 75 && active_get_speed() == 1500);
+    adjust(1); assert(config_get_duration() == 75);
+    config_set_duration(90);
+    assert(active_get_duration() == 75);
+    centrifuge_stop();
+    adjust(1); assert(config_get_duration() == 95);
     return 0;
 }
 """
