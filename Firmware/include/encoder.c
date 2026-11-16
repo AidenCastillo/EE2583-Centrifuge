@@ -35,7 +35,7 @@ static inline uint8_t encoder_read(const Encoder *enc) {
 
 void encoder_init(void) {
     // Digital inputs. Keep SW as an input because it is already wired.
-    ANSELA &= ~(1 << 4);
+    ANSELA &= ~((1 << 4) | (1 << 0) | (1 << 2));
     ANSELB &= ~(1 << 5);
     ANSELC &= ~(1 << 0);
 
@@ -47,8 +47,11 @@ void encoder_init(void) {
     WPUCbits.WPUC0 = 1;   // Keep the active-low button released when open.
     OPTION_REGbits.nWPUEN = 0;
 
-    encoders[ENC_RPM].previous  = encoder_read(&encoders[ENC_RPM]);
-    encoders[ENC_TIME].previous = encoder_read(&encoders[ENC_TIME]);
+    // encoders[ENC_RPM].previous  = encoder_read(&encoders[ENC_RPM]);
+    // encoders[ENC_TIME].previous = encoder_read(&encoders[ENC_TIME]);
+    encoders[ENC_RPM].previous = 0;
+    encoders[ENC_TIME].previous = 0;
+
     IOCAF &= ~((1 << 4) | (1 << 0) | (1 << 2)); // Clear first encoder and second encoder flags
     IOCBF &= ~(1 << 5);
 
@@ -103,26 +106,19 @@ void encoder_isr(void) {
         encoder_process_isr(&encoders[ENC_TIME]);
     }
 }
-
-static uint32_t apply_steps(uint32_t val, int8_t clicks, uint16_t step, uint32_t max_val) {
+// Use 16-bit instead of 32-bit for apply_steps():
+static uint16_t apply_steps(uint16_t val, int8_t clicks, uint16_t step, uint16_t max_val) {
     while (clicks > 0) {
-        if (val <= (max_val - step)) {
-            val += step;
-        } else {
-            val = max_val;
-        }
+        val = (val <= (max_val - step)) ? (val + step) : max_val;
         clicks--;
     }
     while (clicks < 0) {
-        if (val >= step) {
-            val -= step;
-        } else {
-            val = 0;
-        }
+        val = (val >= step) ? (val - step) : 0;
         clicks++;
     }
     return val;
 }
+
 
 uint8_t encoder_update(EncoderID id) {
     Encoder *enc = &encoders[id];
@@ -142,7 +138,7 @@ uint8_t encoder_update(EncoderID id) {
         config_set_speed(rpm);
     } else {
         // Replace with your actual duration config getter/setter functions
-        uint32_t duration = apply_steps(config_get_duration(), dir_clicks, ENCODER_TIME_STEP, ENCODER_MAX_TIME);
+        uint16_t duration = apply_steps(config_get_duration(), dir_clicks, ENCODER_TIME_STEP, ENCODER_MAX_TIME);
         config_set_duration(duration);
     }
 
