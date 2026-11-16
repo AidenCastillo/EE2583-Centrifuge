@@ -244,51 +244,74 @@ void OLED_Clear(unsigned char Slave) {
         i2c_Stop();
     }
 }
+
+
+// Helper to print a padded 21-char line at a specific page
+static void OLED_PrintLine(unsigned char Slave, unsigned char Page, const char *str) {
+    I2C_OLED_Pos(Slave, Page, 0);
+    OLED_PrintString(Slave, str);
+}   
+
+// Unified setting screen for both RPM (is_time == 0) and Timer (is_time == 1)
+void display_Setting_Screen(unsigned char Slave,
+                            unsigned long encoder_val,
+                            unsigned long current_val,
+                            unsigned char is_time) {
+    char buffer[22]; // 21 characters + null terminator
+
+    if (is_time) {
+        unsigned int enc_m = (unsigned int)(encoder_val / 60U);
+        unsigned int enc_s = (unsigned int)(encoder_val % 60U);
+        unsigned int cur_m = (unsigned int)(current_val / 60U);
+        unsigned int cur_s = (unsigned int)(current_val % 60U);
+
+        sprintf(buffer, "SET TIME:   %02u:%02u    ", enc_m, enc_s);
+        OLED_PrintLine(Slave, 1, buffer);
+
+        sprintf(buffer, "CURRENT:    %02u:%02u    ", cur_m, cur_s);
+        OLED_PrintLine(Slave, 3, buffer);
+    } else {
+        sprintf(buffer, "SET:     %4u RPM    ", (unsigned int)encoder_val);
+        OLED_PrintLine(Slave, 1, buffer);
+
+        sprintf(buffer, "CURRENT: %4u RPM    ", (unsigned int)current_val);
+        OLED_PrintLine(Slave, 3, buffer);
+    }
+
+    OLED_PrintLine(Slave, 5, "PRESS TO CONFIRM     ");
+    OLED_PrintLine(Slave, 7, "                     "); // Overwrites the TIME row cleanly
+}
+
 void display_RPM_Display(unsigned char Slave,
                          unsigned int target,
-                         unsigned int current) {
-    char buffer[22];
+                         unsigned int current,
+                         unsigned long remaining_s) {
+    char buffer[22]; // 21 characters + null terminator
 
     unsigned int raw_hardware_duty =
         (CCPR2L << 2) | ((CCP2CON >> 4) & 0x03);
 
     unsigned int fan_duty = raw_hardware_duty;
-
 #if FAN_PWM_INVERTED
     fan_duty = 1000U - raw_hardware_duty;
 #endif
-
     unsigned int duty_percent = fan_duty / 10U;
 
+    sprintf(buffer, "TARGET:  %4u RPM    ", target);
+    OLED_PrintLine(Slave, 1, buffer);
 
-    I2C_OLED_Pos(Slave, 2, 0);
-    sprintf(buffer, "TARGET:  %4d RPM", target);
-    OLED_PrintString(Slave, buffer);
+    sprintf(buffer, "ACTUAL:  %4u RPM    ", current);
+    OLED_PrintLine(Slave, 3, buffer);
 
-    I2C_OLED_Pos(Slave, 4, 0);
-    sprintf(buffer, "ACTUAL:  %4d RPM", current);
-    OLED_PrintString(Slave, buffer);
+    sprintf(buffer, "DRIVE:   %3u%%        ", duty_percent);
+    OLED_PrintLine(Slave, 5, buffer);
 
-    I2C_OLED_Pos(Slave, 6, 0);
-    sprintf(buffer, "DRIVE:   %3d%%    ", duty_percent);
-    OLED_PrintString(Slave, buffer);
+    unsigned int rem_m = (unsigned int)(remaining_s / 60U);
+    unsigned int rem_s = (unsigned int)(remaining_s % 60U);
+    sprintf(buffer, "TIME:    %02u:%02u       ", rem_m, rem_s);
+    OLED_PrintLine(Slave, 7, buffer);
 }
 
-void display_Encoder_Setting(unsigned char Slave,
-                             unsigned int encoder_target,
-                             unsigned int current_target) {
-    char buffer[22];
 
-    I2C_OLED_Pos(Slave, 2, 0);
-    sprintf(buffer, "SET:     %4d RPM", encoder_target);
-    OLED_PrintString(Slave, buffer);
-
-    I2C_OLED_Pos(Slave, 4, 0);
-    sprintf(buffer, "CURRENT: %4d RPM", current_target);
-    OLED_PrintString(Slave, buffer);
-
-    I2C_OLED_Pos(Slave, 6, 0);
-    OLED_PrintString(Slave, "PRESS TO CONFIRM ");
-}
 
 #endif

@@ -72,15 +72,16 @@ void __interrupt() ISR(void) {
             fan_pulse_count++;
             IOCAFbits.IOCAF5 = 0; // Clear individual pin flag
         }
-      // Handle encoder only when an encoder pin has a pending flag.
-      if ((port_a_ioc_flags & (1 << 4)) != 0 ||
-          (port_b_ioc_flags & (1 << 5)) != 0) {
-          encoder_isr();
-      }
+        // Handle encoder when ANY encoder pin (RA4, RA0, RA2, or RB5) has a pending flag.
+        if ((port_a_ioc_flags & ((1 << 4) | (1 << 0) | (1 << 2))) != 0 ||
+            (port_b_ioc_flags & (1 << 5)) != 0) {
+            encoder_isr();
+        }
 
-      // IOCIF is shared by all IOC pins and must be cleared after their
-      // individual flags have been handled.
-      INTCONbits.IOCIF = 0;
+
+        // IOCIF is shared by all IOC pins and must be cleared after their
+        // individual flags have been handled.
+        INTCONbits.IOCIF = 0;
     }
     
     // Timer1 Interrupt (100ms Timebase)
@@ -171,8 +172,13 @@ int main(){
             uart_command_handler();
         }
 
-        if (encoder_update() != 0) {
-            display_Encoder_Setting(OLED_ADDR, config_get_speed(), active_get_speed());
+        if (encoder_update(ENC_RPM) != 0) {
+            display_Setting_Screen(OLED_ADDR, config_get_speed(), active_get_speed(), 0);
+            encoder_display_hold_ticks = ENCODER_DISPLAY_HOLD_TICKS;
+        }
+
+        if (encoder_update(ENC_TIME) != 0) {
+            display_Setting_Screen(OLED_ADDR, config_get_duration(), active_get_duration(), 1);
             encoder_display_hold_ticks = ENCODER_DISPLAY_HOLD_TICKS;
         }
 
@@ -184,7 +190,7 @@ int main(){
                 encoder_display_hold_ticks = 0;
                 centrifuge_stop();
             }
-            display_RPM_Display(OLED_ADDR, config_get_speed(), rpm);
+            display_RPM_Display(OLED_ADDR, config_get_speed(), rpm, time_remaining_s);
         }
 
         if (centrifuge_state == CENTRIFUGE_RUNNING &&
@@ -251,7 +257,7 @@ int main(){
                             rpm, scaled_pwm_display, config_get_speed(), active_get_speed(),
                             (int)(centrifuge_state == CENTRIFUGE_RUNNING), time_remaining_s);
                 
-                    display_RPM_Display(OLED_ADDR, config_get_speed(), rpm);
+                    display_RPM_Display(OLED_ADDR, config_get_speed(), rpm, time_remaining_s);
                 }
             }
         }

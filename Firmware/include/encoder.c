@@ -11,12 +11,12 @@ static const int8_t enc_table[16] = {
      0,  1, -1,  0
 };
 
-// Only the ISR changes this counter.
-static volatile unsigned char encoder_count = 0;
-// Only the main loop changes this saved reading.
-static unsigned char encoder_last_count = 0;
-static unsigned char encoder_previous = 0;
-static signed char encoder_partial = 0;
+static Encoder encoders[2] = {
+    // [ENC_RPM]: CLK = RA4, DT = RB5
+    { &PORTA, (1 << 4), &PORTB, (1 << 5), 0, 0, 0, 0 },
+    // [ENC_TIME]: CLK = RA0, DT = RA2
+    { &PORTA, (1 << 0), &PORTA, (1 << 2), 0, 0, 0, 0 }
+};
 
 static struct {
     unsigned latched : 1;
@@ -24,15 +24,12 @@ static struct {
     unsigned samples : 2;
 } btn_state = {0, 0, 0};
 
-// static unsigned char encoder_button_latched = 0;
-// static unsigned char encoder_button_sample = 0;
-// static unsigned char encoder_button_stable = 0;
 static unsigned char encoder_button_sample = 0;
 
-static inline uint8_t encoder_read(void) {
+static inline uint8_t encoder_read(const Encoder *enc) {
     uint8_t state = 0;
-    if (PORTAbits.RA4) state |= 2;
-    if (PORTBbits.RB5) state |= 1;
+    if (*(enc->clk_port) & enc->clk_mask) state |= 2;
+    if (*(enc->dt_port)  & enc->dt_mask)  state |= 1;
     return state;
 }
 
@@ -42,90 +39,114 @@ void encoder_init(void) {
     ANSELB &= ~(1 << 5);
     ANSELC &= ~(1 << 0);
 
-    TRISA  |=  (1 << 4); // CLK: RA4
-    TRISB  |=  (1 << 5); // DT:  RB5
-    TRISC  |=  (1 << 0); // SW: RC0 confirm button
+    // Set up pins for both encoders
+    TRISA  |=  (1 << 4) | (1 << 0) | (1 << 2); // CLK: RA4 first encoder, RA0 second encoder, DT:  RA2 second encoder
+    TRISB  |=  (1 << 5); // DT:  RB5 first encoder
+    TRISC  |=  (1 << 0); // SW: RC0 confirm button, leave second disconnected
     
     WPUCbits.WPUC0 = 1;   // Keep the active-low button released when open.
     OPTION_REGbits.nWPUEN = 0;
 
-    encoder_previous = encoder_read();
-    IOCAF &= ~(1 << 4);
+    encoders[ENC_RPM].previous  = encoder_read(&encoders[ENC_RPM]);
+    encoders[ENC_TIME].previous = encoder_read(&encoders[ENC_TIME]);
+    IOCAF &= ~((1 << 4) | (1 << 0) | (1 << 2)); // Clear first encoder and second encoder flags
     IOCBF &= ~(1 << 5);
 
     // Detect rising AND falling edges. Preserve the RA5 tach settings.
     // TODO: move to specific pin configuration variables instead of masking.
-    IOCAP |= (1 << 4);
-    IOCAN |= (1 << 4);
+    IOCAP |= (1 << 4) | (1 << 0);
+    IOCAN |= (1 << 4) | (1 << 0);
+    IOCAP |= (1 << 2);
+    IOCAN |= (1 << 2);
     IOCBP |= (1 << 5);
     IOCBN |= (1 << 5);
     INTCONbits.IOCIE = 1;
 }
 
-void encoder_isr(void) {
-    // Clear only our flags, then sample the two signals.
-    IOCAFbits.IOCAF4 = 0;
-    IOCBFbits.IOCBF5 = 0;
-
-    uint8_t current = encoder_read();
-    uint8_t idx = (uint8_t)((encoder_previous << 2) | current);
+static void encoder_process_isr(Encoder *enc) {
+    uint8_t current = encoder_read(enc);
+    uint8_t idx = (uint8_t)((enc->previous << 2) | current);
     int8_t step = enc_table[idx];
 
-    encoder_previous = current;
+    enc->previous = current;
 
-    // One step in the positive direction: 00 -> 10 -> 11 -> 01 -> 00.
     if (step == 0) {
-        // Invalid transition (both bits changed) resets partial progress
         if ((idx & 0x03) != (idx >> 2)) {
-            encoder_partial = 0;
+            enc->partial = 0;
         }
         return;
     }
 
-    encoder_partial += step;
+    enc->partial += step;
 
-    if (encoder_partial >= ENCODER_EDGES_PER_CLICK) {
-        encoder_count++;
-        encoder_partial = 0;
-    } else if (encoder_partial <= -ENCODER_EDGES_PER_CLICK) {
-        encoder_count--;
-        encoder_partial = 0;
+    if (enc->partial >= ENCODER_EDGES_PER_CLICK) {
+        enc->isr_count++;
+        enc->partial = 0;
+    } else if (enc->partial <= -ENCODER_EDGES_PER_CLICK) {
+        enc->isr_count--;
+        enc->partial = 0;
     }
 }
 
-uint8_t encoder_update(void) {
-    uint8_t current_count = encoder_count;
-    uint8_t clicks = current_count - encoder_last_count;
-    encoder_last_count = current_count;
+void encoder_isr(void) {
+    // Service Encoder 1 (RA4 / RB5) if either flag is set
+    if (IOCAFbits.IOCAF4 || IOCBFbits.IOCBF5) {
+        IOCAFbits.IOCAF4 = 0;
+        IOCBFbits.IOCBF5 = 0;
+        encoder_process_isr(&encoders[ENC_RPM]);
+    }
+
+    // Service Encoder 2 (RA0 / RA2) if either flag is set
+    if (IOCAFbits.IOCAF0 || IOCAFbits.IOCAF2) {
+        IOCAFbits.IOCAF0 = 0;
+        IOCAFbits.IOCAF2 = 0;
+        encoder_process_isr(&encoders[ENC_TIME]);
+    }
+}
+
+static uint32_t apply_steps(uint32_t val, int8_t clicks, uint16_t step, uint32_t max_val) {
+    while (clicks > 0) {
+        if (val <= (max_val - step)) {
+            val += step;
+        } else {
+            val = max_val;
+        }
+        clicks--;
+    }
+    while (clicks < 0) {
+        if (val >= step) {
+            val -= step;
+        } else {
+            val = 0;
+        }
+        clicks++;
+    }
+    return val;
+}
+
+uint8_t encoder_update(EncoderID id) {
+    Encoder *enc = &encoders[id];
+    
+    uint8_t current_count = enc->isr_count;
+    int8_t clicks = (int8_t)(current_count - enc->last_count);
+    enc->last_count = current_count;
 
     if (clicks == 0) {
         return 0;
     }
 
     int8_t dir_clicks = clicks * ENCODER_DIRECTION;
-    uint16_t rpm = config_get_speed();
 
-    // Step loop avoids pulling in 16x16 or 32x32 multiply routines
-    while (dir_clicks > 0) {
-        if (rpm <= (ENCODER_MAX_RPM - ENCODER_RPM_STEP)) {
-            rpm += ENCODER_RPM_STEP;
-        } else {
-            rpm = ENCODER_MAX_RPM;
-        }
-        dir_clicks--;
+    if (id == ENC_RPM) {
+        uint16_t rpm = (uint16_t)apply_steps(config_get_speed(), dir_clicks, ENCODER_RPM_STEP, ENCODER_MAX_RPM);
+        config_set_speed(rpm);
+    } else {
+        // Replace with your actual duration config getter/setter functions
+        uint32_t duration = apply_steps(config_get_duration(), dir_clicks, ENCODER_TIME_STEP, ENCODER_MAX_TIME);
+        config_set_duration(duration);
     }
 
-    while (dir_clicks < 0) {
-        if (rpm >= ENCODER_RPM_STEP) {
-            rpm -= ENCODER_RPM_STEP;
-        } else {
-            rpm = 0;
-        }
-        dir_clicks++;
-    }
-
-    config_set_speed(rpm);
-    return clicks;
+    return (uint8_t)(clicks < 0 ? -clicks : clicks);
 }
 
 uint8_t encoder_confirm_pressed(void) {
