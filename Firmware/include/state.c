@@ -13,32 +13,32 @@ void config_set_duration(uint16_t value) {
     edit_config.duration_s = value;
 }
 
-uint16_t config_get_speed() {
+uint16_t config_get_speed(void) {
     return edit_config.target_rpm;
 }
 
-uint16_t config_get_duration() {
+uint16_t config_get_duration(void) {
     return edit_config.duration_s;
 }
 
-uint16_t active_get_speed() {
+uint16_t active_get_speed(void) {
     return active_config.target_rpm;
 }
 
-uint16_t active_get_duration() {
+uint16_t active_get_duration(void) {
     return active_config.duration_s;
 }
 
-void centrifuge_start() {
+void centrifuge_start(void) {
     active_config = edit_config;
     centrifuge_state = CENTRIFUGE_RUNNING;
 }
 
-void centrifuge_stop() {
+void centrifuge_stop(void) {
     centrifuge_state = CENTRIFUGE_IDLE;
 }
 
-void centrifuge_reset() {
+void centrifuge_reset(void) {
     active_config.target_rpm = 0;
     active_config.duration_s = 0;
     centrifuge_state = CENTRIFUGE_IDLE;

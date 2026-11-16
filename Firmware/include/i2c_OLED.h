@@ -1,8 +1,9 @@
 #ifndef I2C_OLED_H
 #define I2C_OLED_H
 //  i2c_OLED.h
-#include "i2c.h"
+#include <xc.h>
 #include <stdint.h>
+#include "i2c.h"
 
 #define I2C_WRITE 0
 #define I2C_READ 1

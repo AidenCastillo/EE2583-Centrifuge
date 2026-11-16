@@ -22,14 +22,14 @@ extern CentrifugeState centrifuge_state;
 
 void config_set_speed(uint16_t value);
 void config_set_duration(uint16_t value);
-uint16_t config_get_speed();
-uint16_t config_get_duration();
+uint16_t config_get_speed(void);
+uint16_t config_get_duration(void);
 
-uint16_t active_get_speed();
-uint16_t active_get_duration();
+uint16_t active_get_speed(void);
+uint16_t active_get_duration(void);
 
-void centrifuge_start();
-void centrifuge_stop();
-void centrifuge_reset();
+void centrifuge_start(void);
+void centrifuge_stop(void);
+void centrifuge_reset(void);
 
 #endif // STATE_H
