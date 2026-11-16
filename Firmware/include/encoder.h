@@ -12,6 +12,34 @@ extern volatile unsigned char timer_100ms_ticks;
 #define ENCODER_EDGES_PER_CLICK 2  // Use 2 if two detents give one change
 #define ENCODER_BUTTON_ACTIVE_LOW 1
 
+#define ENCODER_TIME_STEP       10    //  10 seconds per click
+#define ENCODER_MAX_TIME        3600  //  60 minutes max
+
+#define ENCODER_ONE_CLK_MASK  ((1 << 4))
+#define ENCODER_ONE_DT_MASK  ((1 << 5))
+#define ENCODER_TWO_CLK_MASK  ((1 << 0))
+#define ENCODER_TWO_DT_MASK  ((1 << 2))
+
+typedef struct {
+    // Hardware mapping
+    volatile unsigned char *clk_port;
+    uint8_t clk_mask;
+    volatile unsigned char *dt_port;
+    uint8_t dt_mask;
+    
+    // State tracking
+    uint8_t previous;
+    int8_t partial;
+    volatile uint8_t isr_count;
+    uint8_t last_count;
+} Encoder;
+
+// Expose instances if needed, or keep internal and use IDs
+typedef enum {
+    ENC_RPM = 0,
+    ENC_TIME = 1
+} EncoderID;
+
 // Call ONCE, after clockAndpin_config(), with global interrupts still off.
 void encoder_init(void);
 
@@ -20,7 +48,7 @@ void encoder_isr(void);
 
 // Call every main-loop pass, outside the once-per-second block.
 // Returns the number of completed detents since the previous call.
-uint8_t encoder_update(void);
+uint8_t encoder_update(EncoderID id);
 
 // Returns one event for each press, even if the button remains held.
 uint8_t encoder_confirm_pressed(void);
