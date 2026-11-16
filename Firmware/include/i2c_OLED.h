@@ -1,6 +1,8 @@
 #ifndef I2C_OLED_H
 #define I2C_OLED_H
 //  i2c_OLED.h
+#include "i2c.h"
+#include <stdint.h>
 
 #define I2C_WRITE 0
 #define I2C_READ 1
@@ -105,7 +107,28 @@ const unsigned char Font5x7[95][5] = {
     // {0x10, 0x08, 0x18, 0x10, 0x08}  // ~
 };
 
+static void fmt_u4(char *dst, uint16_t val) {
+    dst[3] = (char)('0' + (val % 10U)); val /= 10U;
+    dst[2] = val ? (char)('0' + (val % 10U)) : ' '; val /= 10U;
+    dst[1] = val ? (char)('0' + (val % 10U)) : ' '; val /= 10U;
+    dst[0] = val ? (char)('0' + (val % 10U)) : ' ';
+}
 
+// Writes "MM:SS" into dst[0..4] using repeated subtraction (avoids 32-bit division)
+static void fmt_mmss(char *dst, uint16_t total_s) {
+    uint8_t mins = 0;
+    while (total_s >= 60U) {
+        total_s -= 60U;
+        mins++;
+    }
+    uint8_t secs = (uint8_t)total_s;
+
+    dst[0] = (char)('0' + (mins / 10U));
+    dst[1] = (char)('0' + (mins % 10U));
+    dst[2] = ':';
+    dst[3] = (char)('0' + (secs / 10U));
+    dst[4] = (char)('0' + (secs % 10U));
+}
 
 void I2C_OLED_Commands(unsigned char Slave, unsigned char *Cmds, char Max) {
     i2c_Start();
@@ -127,13 +150,13 @@ void I2C_OLED_Command(unsigned char Slave, unsigned char Cmd) {
 //void I2C_OLED_BLoff(char)   note put 0=off and 1=on
 //Only call this function outside of other I2C_OLED functions
 //all other functions turn the display back on because that bit is included as 1
-void I2C_OLED_BLoff(unsigned char Slave, char Disp){
-    if(Disp) {
-        I2C_OLED_Command(Slave, 0xAF); // Display ON
-    } else {
-        I2C_OLED_Command(Slave, 0xAE); // Display OFF
-    }
-}
+// void I2C_OLED_BLoff(unsigned char Slave, char Disp){
+//     if(Disp) {
+//         I2C_OLED_Command(Slave, 0xAF); // Display ON
+//     } else {
+//         I2C_OLED_Command(Slave, 0xAE); // Display OFF
+//     }
+// }
 
 //I2C_OLED_Init() sets up the OLED, ready, turned on, 4 bit 2 line mode and cleared @ home
 // Thanks Chat for the initialization sequence
@@ -180,28 +203,28 @@ void I2C_OLED_Pos(unsigned char Slave, unsigned char Page, unsigned char Column)
 }
 
 //IC2_OLED_Write_String(unsigned char *, char Max)  sends string to the I2C OLED display
-void I2C_OLED_SWrite(unsigned char Slave, unsigned char *Data, char Max) {
-    i2c_Start();
-    i2c_Address(Slave, I2C_WRITE);
-    i2c_Write(0x40); // Control byte: Co = 0, D/C# = 1 (All subsequent bytes are raw data RAM writes)
+// void I2C_OLED_SWrite(unsigned char Slave, unsigned char *Data, char Max) {
+//     i2c_Start();
+//     i2c_Address(Slave, I2C_WRITE);
+//     i2c_Write(0x40); // Control byte: Co = 0, D/C# = 1 (All subsequent bytes are raw data RAM writes)
     
-    for (int j = 0; j < Max; j++) {
-        i2c_Write(Data[j]); 
-    }
+//     for (int j = 0; j < Max; j++) {
+//         i2c_Write(Data[j]); 
+//     }
     
-    i2c_Stop();
-}
+//     i2c_Stop();
+// }
 
-void OLED_PrintChar(unsigned char Slave, char c) {
-    unsigned char index = c - 32; 
+// void OLED_PrintChar(unsigned char Slave, char c) {
+//     unsigned char index = c - 32; 
     
-    // 5 bytes per character in the Font5x7 array
-    I2C_OLED_SWrite(Slave, (unsigned char*)Font5x7[index], 5);
+//     // 5 bytes per character in the Font5x7 array
+//     I2C_OLED_SWrite(Slave, (unsigned char*)Font5x7[index], 5);
     
-    // Send 1 empty column byte as spacing between letters
-    unsigned char space = 0x00;
-    I2C_OLED_SWrite(Slave, &space, 1);
-}
+//     // Send 1 empty column byte as spacing between letters
+//     unsigned char space = 0x00;
+//     I2C_OLED_SWrite(Slave, &space, 1);
+// }
 
 void OLED_PrintString(unsigned char Slave, const char *str) {
     unsigned char index;
@@ -252,64 +275,50 @@ static void OLED_PrintLine(unsigned char Slave, unsigned char Page, const char *
     OLED_PrintString(Slave, str);
 }   
 
-// Unified setting screen for both RPM (is_time == 0) and Timer (is_time == 1)
-void display_Setting_Screen(unsigned char Slave,
-                            unsigned long encoder_val,
-                            unsigned long current_val,
-                            unsigned char is_time) {
-    char buffer[22]; // 21 characters + null terminator
+static void OLED_PrintTemplate(unsigned char Slave, unsigned char Page, const char *tmpl, uint16_t val, uint8_t is_time, uint8_t offset) {
+    char buf[22];
+    for (uint8_t i = 0; i < 21; i++) buf[i] = tmpl[i];
+    buf[21] = '\0';
 
     if (is_time) {
-        unsigned int enc_m = (unsigned int)(encoder_val / 60U);
-        unsigned int enc_s = (unsigned int)(encoder_val % 60U);
-        unsigned int cur_m = (unsigned int)(current_val / 60U);
-        unsigned int cur_s = (unsigned int)(current_val % 60U);
-
-        sprintf(buffer, "SET TIME:   %02u:%02u    ", enc_m, enc_s);
-        OLED_PrintLine(Slave, 1, buffer);
-
-        sprintf(buffer, "CURRENT:    %02u:%02u    ", cur_m, cur_s);
-        OLED_PrintLine(Slave, 3, buffer);
+        fmt_mmss(&buf[offset], val);
     } else {
-        sprintf(buffer, "SET:     %4u RPM    ", (unsigned int)encoder_val);
-        OLED_PrintLine(Slave, 1, buffer);
+        fmt_u4(&buf[offset], val);
+    }
+    OLED_PrintLine(Slave, Page, buf);
+}
 
-        sprintf(buffer, "CURRENT: %4u RPM    ", (unsigned int)current_val);
-        OLED_PrintLine(Slave, 3, buffer);
+// Unified setting screen for both RPM (is_time == 0) and Timer (is_time == 1)
+void display_Setting_Screen(unsigned char Slave,
+                            uint16_t encoder_val,
+                            uint16_t current_val,
+                            uint8_t is_time) {
+    if (is_time) {
+        OLED_PrintTemplate(Slave, 1, "SET TIME:   00:00    ", encoder_val, 1, 12);
+        OLED_PrintTemplate(Slave, 3, "CURRENT:    00:00    ", current_val, 1, 12);
+    } else {
+        OLED_PrintTemplate(Slave, 1, "SET:        0 RPM    ", encoder_val, 0, 9);
+        OLED_PrintTemplate(Slave, 3, "CURRENT:    0 RPM    ", current_val, 0, 9);
     }
 
     OLED_PrintLine(Slave, 5, "PRESS TO CONFIRM     ");
-    OLED_PrintLine(Slave, 7, "                     "); // Overwrites the TIME row cleanly
+    OLED_PrintLine(Slave, 7, "                     ");
 }
 
 void display_RPM_Display(unsigned char Slave,
-                         unsigned int target,
-                         unsigned int current,
-                         unsigned long remaining_s) {
-    char buffer[22]; // 21 characters + null terminator
-
-    unsigned int raw_hardware_duty =
-        (CCPR2L << 2) | ((CCP2CON >> 4) & 0x03);
-
-    unsigned int fan_duty = raw_hardware_duty;
+                         uint16_t target,
+                         uint16_t current,
+                         uint16_t remaining_s) {
+    uint16_t raw_hardware_duty = (CCPR2L << 2) | ((CCP2CON >> 4) & 0x03);
 #if FAN_PWM_INVERTED
-    fan_duty = 1000U - raw_hardware_duty;
+    raw_hardware_duty = 1000U - raw_hardware_duty;
 #endif
-    unsigned int duty_percent = fan_duty / 10U;
+    uint16_t duty_percent = raw_hardware_duty / 10U;
 
-    sprintf(buffer, "TARGET:  %4u RPM    ", target);
-    OLED_PrintLine(Slave, 1, buffer);
-
-    sprintf(buffer, "ACTUAL:  %4u RPM    ", current);
-    OLED_PrintLine(Slave, 3, buffer);
-
-    sprintf(buffer, "DRIVE:   %3u%%        ", duty_percent);
-    OLED_PrintLine(Slave, 5, buffer);
-
-    unsigned int rem_m = (unsigned int)(remaining_s / 60U);
-    unsigned int rem_s = (unsigned int)(remaining_s % 60U);
-    sprintf(buffer, "TIME:    %02u:%02u       ", rem_m, rem_s);
-    OLED_PrintLine(Slave, 7, buffer);
+    OLED_PrintTemplate(Slave, 1, "TARGET:     0 RPM    ", target,       0, 9);
+    OLED_PrintTemplate(Slave, 3, "ACTUAL:     0 RPM    ", current,      0, 9);
+    OLED_PrintTemplate(Slave, 5, "DRIVE:      0%       ", duty_percent, 0, 9);
+    OLED_PrintTemplate(Slave, 7, "TIME:    00:00       ", remaining_s,  1, 9);
 }
 
 
