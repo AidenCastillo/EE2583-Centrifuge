@@ -26,8 +26,11 @@ from kivy.uix.textinput import TextInput
 import os
 import json
 import csv
+import asyncio
+import threading
 from datetime import datetime
 import time
+
 
 from kivy.utils import platform  # Kivy utility to detect the operating system
 
@@ -38,6 +41,8 @@ if platform == "android":
     UUID = autoclass('java.util.UUID')
     serial = None
     list_ports = None
+    BleakScanner = None
+    BleakClient = None
 else:
     autoclass = None
     try:
@@ -46,6 +51,21 @@ else:
     except ImportError:
         serial = None
         list_ports = None
+
+    try:
+        from bleak import BleakScanner, BleakClient
+    except ImportError:
+        BleakScanner = None
+        BleakClient = None
+
+
+# Nordic UART Service (NUS) UUIDs for BLE devices (e.g., ESP32 / nRF52)
+TARGET_BT_NAME = "CC41-A"
+
+# CC41-A / HM-10 BLE UART Service & Characteristic UUIDs
+CC41_SERVICE_UUID = "0000ffe0-0000-1000-8000-00805f9b34fb"
+CC41_CHAR_UUID = "0000ffe1-0000-1000-8000-00805f9b34fb"
+
 
 # Color Palette
 CREAM = (0.969, 0.937, 0.890, 1)
@@ -358,6 +378,18 @@ class CentrifugeController(App):
         self.uart_serial = None
         self.uart_port_name = None
         self.simulation_mode = True
+        self.connected = False
+        self.uart_serial = None
+        self.uart_port_name = None
+        self.transport_type = "SIM"  # "SIM", "UART", "BT_SERIAL", "BLE"
+        self.simulation_mode = True
+        self.port_map = {}
+
+        # BLE state (for PC BLE devices)
+        self.ble_client = None
+        self.ble_loop = None
+        self.ble_rx_buffer = ""
+
         self.running = False
         self.device_stage = 0
         self.current_rpm = 0.0
@@ -432,34 +464,108 @@ class CentrifugeController(App):
         return self.manager
 
     def on_stop(self):
-        self.close_uart()
+        self.close_transport()
 
-    def close_uart(self):
+    def close_transport(self):
         if self.uart_serial is not None:
             try:
                 if self.uart_serial.is_open:
                     self.uart_serial.close()
             except Exception as error:
-                print("Error closing UART:", error)
+                print("Error closing Serial/BT:", error)
             self.uart_serial = None
+
+        if self.ble_client is not None and self.ble_loop is not None:
+            try:
+                asyncio.run_coroutine_threadsafe(self.ble_client.disconnect(), self.ble_loop)
+            except Exception as error:
+                print("Error closing BLE:", error)
+            self.ble_client = None
+
         self.uart_port_name = None
 
     def get_available_ports(self):
-        if list_ports is None:
-            return []
-        return [port.device for port in list_ports.comports()]
+        self.port_map = {}
+        display_names = []
+
+        if list_ports is not None:
+            for port in list_ports.comports():
+                desc = (port.description or "").lower()
+                hwid = (port.hwid or "").lower()
+                is_bt = (
+                    "bluetooth" in desc
+                    or "bthenum" in hwid
+                    or "rfcomm" in desc
+                    or TARGET_BT_NAME.lower() in desc
+                )
+                if is_bt:
+                    label = f"{port.device} ({TARGET_BT_NAME})"
+                    ptype = "BT_SERIAL"
+                else:
+                    label = f"{port.device} (USB UART)"
+                    ptype = "UART"
+                self.port_map[label] = {"type": ptype, "target": port.device}
+                display_names.append(label)
+
+        return display_names
 
     def refresh_uart_ports(self, *_):
         if not hasattr(self, "port_spinner"):
             return
+
         ports = self.get_available_ports()
+        self.port_map["Simulation Mode"] = {"type": "SIM", "target": None}
+        all_options = ports + ["Simulation Mode"]
+
+        self.port_spinner.values = all_options
         if ports:
-            self.port_spinner.values = ports
-            if self.port_spinner.text not in ports:
+            if self.port_spinner.text not in all_options:
                 self.port_spinner.text = ports[0]
         else:
-            self.port_spinner.values = ["Simulation (No COM)"]
-            self.port_spinner.text = "Simulation (No COM)"
+            self.port_spinner.text = "Simulation Mode"
+
+        if BleakScanner is not None:
+            threading.Thread(target=self._scan_ble_background, daemon=True).start()
+
+    def _scan_ble_background(self):
+        async def do_scan():
+            return await BleakScanner.discover(timeout=4.0, return_adv=True)
+
+        try:
+            discovered = asyncio.run(do_scan())
+            ble_entries = {}
+            for dev, adv in discovered.values():
+                name = dev.name or adv.local_name or ""
+                uuids = [u.lower() for u in (adv.service_uuids or [])]
+                is_target = (
+                    TARGET_BT_NAME.lower() in name.lower()
+                    or CC41_SERVICE_UUID in uuids
+                    or dev.address.upper().startswith("00:15:83")
+                )
+                if is_target:
+                    display_name = name if name else TARGET_BT_NAME
+                    label = f"[BLE] {display_name} ({dev.address})"
+                    ble_entries[label] = {"type": "BLE", "target": dev.address, "name": display_name}
+
+            if ble_entries:
+                Clock.schedule_once(lambda dt: self._append_ble_ports(ble_entries), 0)
+        except Exception as err:
+            print("BLE scan error:", err)
+
+
+    def _append_ble_ports(self, ble_entries):
+        if not hasattr(self, "port_spinner"):
+            return
+        self.port_map.update(ble_entries)
+        current_vals = [v for v in self.port_spinner.values if v != "Simulation Mode"]
+        for label in ble_entries:
+            if label not in current_vals:
+                current_vals.insert(0, label)
+        current_vals.append("Simulation Mode")
+        self.port_spinner.values = current_vals
+        if self.port_spinner.text in ("Simulation Mode", "Select COM Port"):
+            self.port_spinner.text = next(iter(ble_entries))
+
 
     def go_to(self, screen_name):
         self.manager.current = screen_name
@@ -936,18 +1042,18 @@ class CentrifugeController(App):
                 if raw_line:
                     self.handle_uart_line(raw_line)
         except Exception as error:
-            print("UART read error:", error)
-            self.close_uart()
+            print("Serial/BT read error:", error)
+            self.close_transport()
             self.connected = False
             self.running = False
             self.coasting = False
             self.update_controls()
-            self.show_message("UART Disconnected", str(error))
+            self.show_message("Connection Lost", str(error))
 
     def update_simulation(self, dt):
         dt = min(max(dt, 0), 0.5)
 
-        if not self.simulation_mode:
+        if not self.simulation_mode and self.transport_type in ("UART", "BT_SERIAL"):
             self.read_uart_telemetry()
 
         if self.running and self.connected and not self.fault:
@@ -991,8 +1097,18 @@ class CentrifugeController(App):
 
     def refresh_readings(self):
         self.update_graph_follow_button()
-        mode_tag = "Simulation" if self.simulation_mode else f"UART ({self.uart_port_name})"
-        gauge_caption = "SIMULATED SPEED" if self.simulation_mode else f"UART SPEED ({self.uart_port_name})"
+        if self.simulation_mode:
+            mode_tag = "Simulation"
+            gauge_caption = "SIMULATED SPEED"
+        elif self.transport_type == "BT_SERIAL":
+            mode_tag = f"{TARGET_BT_NAME} ({self.uart_port_name})"
+            gauge_caption = f"{TARGET_BT_NAME} SPEED ({self.uart_port_name})"
+        elif self.transport_type == "BLE":
+            mode_tag = f"BLE {self.uart_port_name}"
+            gauge_caption = f"BLE {self.uart_port_name}"
+        else:
+            mode_tag = f"UART ({self.uart_port_name})"
+            gauge_caption = f"UART SPEED ({self.uart_port_name})"
 
         self.rpm_label.text = f"Current RPM: {self.current_rpm:.0f}"
         self.gauge.update(self.current_rpm, self.target_rpm, gauge_caption)
@@ -1203,40 +1319,56 @@ class CentrifugeController(App):
     def connect_transport(self, instance):
         if platform == "android":
             self.simulation_mode = True
+            self.transport_type = "SIM"
             self.connected = True
             self.btn_connect.text = "Reconnect Simulation"
             self.update_controls()
             self.refresh_readings()
             return
 
-        self.close_uart()
-        selected_port = self.port_spinner.text if hasattr(self, "port_spinner") else ""
+        self.close_transport()
+        selected_label = self.port_spinner.text if hasattr(self, "port_spinner") else ""
+        port_info = self.port_map.get(selected_label, {"type": "SIM", "target": None})
 
+        # 1. Simulation Mode
+        if port_info["type"] == "SIM":
+            self.simulation_mode = True
+            self.transport_type = "SIM"
+            self.connected = True
+            self.btn_connect.text = "Reconnect Simulation"
+            self.update_controls()
+            self.refresh_readings()
+            return
+
+        # 2. BLE Device (CC41-A via bleak)
+        if port_info["type"] == "BLE":
+            if BleakClient is None:
+                self.show_message("bleak Not Found", "Install bleak (`pip install bleak`) to use BLE.")
+                return
+            self.btn_connect.text = f"Connecting {TARGET_BT_NAME}..."
+            threading.Thread(target=self._connect_ble_thread, args=(port_info,), daemon=True).start()
+            return
+
+        # 3. USB UART or Bluetooth COM Port
         if serial is None:
             self.simulation_mode = True
+            self.transport_type = "SIM"
             self.connected = True
             self.btn_connect.text = "Reconnect Simulation"
-            self.show_message("pyserial Not Found", "Install pyserial (`pip install pyserial`) to use UART. Running in simulation mode.")
+            self.show_message("pyserial Not Found", "Install pyserial (`pip install pyserial`) to use UART/Bluetooth.")
             self.update_controls()
             self.refresh_readings()
             return
 
-        if not selected_port or selected_port.startswith("Simulation") or selected_port == "Select COM Port":
-            self.simulation_mode = True
-            self.connected = True
-            self.btn_connect.text = "Reconnect Simulation"
-            self.update_controls()
-            self.refresh_readings()
-            return
-
+        com_port = port_info["target"]
         try:
-            self.uart_serial = serial.Serial(selected_port, baudrate=self.UART_BAUD, timeout=0.05)
-            self.uart_port_name = selected_port
+            self.uart_serial = serial.Serial(com_port, baudrate=self.UART_BAUD, timeout=0.05)
+            self.uart_port_name = com_port
+            self.transport_type = port_info["type"]
             self.simulation_mode = False
             self.connected = True
             self.fault = None
-            self.btn_connect.text = f"Reconnect ({selected_port})"
-            # Sync current preset & query initial status upon connect
+            self.btn_connect.text = f"Reconnect ({com_port})"
             self.send_command(f"SET SPEED {int(self.target_rpm)}")
             self.send_command(f"SET TIME {int(self.current_program['duration'])}")
             self.send_command("STATUS")
@@ -1245,20 +1377,84 @@ class CentrifugeController(App):
             self.uart_port_name = None
             self.simulation_mode = True
             self.connected = False
-            self.show_message("UART Connection Error", f"Could not open {selected_port}: {error}")
+            self.show_message("Connection Error", f"Could not open {com_port}: {error}")
 
         self.update_controls()
         self.refresh_readings()
 
+    def _connect_ble_thread(self, port_info):
+        loop = asyncio.new_event_loop()
+        asyncio.set_event_loop(loop)
+        self.ble_loop = loop
+        try:
+            loop.run_until_complete(self._ble_session(port_info))
+        except Exception as err:
+            Clock.schedule_once(lambda dt: self._on_ble_disconnected(str(err)), 0)
+        finally:
+            loop.close()
+
+    async def _ble_session(self, port_info):
+        def on_rx(sender, data):
+            self.ble_rx_buffer += data.decode("utf-8", errors="ignore")
+            while "\n" in self.ble_rx_buffer:
+                line, self.ble_rx_buffer = self.ble_rx_buffer.split("\n", 1)
+                clean = line.strip()
+                if clean:
+                    Clock.schedule_once(lambda dt, l=clean: self.handle_uart_line(l), 0)
+
+        async with BleakClient(port_info["target"]) as client:
+            self.ble_client = client
+            await client.start_notify(CC41_CHAR_UUID, on_rx)
+            Clock.schedule_once(lambda dt: self._on_ble_connected(port_info["name"]), 0)
+            while client.is_connected:
+                await asyncio.sleep(0.2)
+
+    def _on_ble_connected(self, device_name):
+        self.uart_port_name = device_name
+        self.transport_type = "BLE"
+        self.simulation_mode = False
+        self.connected = True
+        self.fault = None
+        self.btn_connect.text = f"Reconnect ({device_name})"
+        self.update_controls()
+        self.refresh_readings()
+        self.send_command(f"SET SPEED {int(self.target_rpm)}")
+        self.send_command(f"SET TIME {int(self.current_program['duration'])}")
+        self.send_command("STATUS")
+
+    def _on_ble_disconnected(self, err_msg):
+        self.ble_client = None
+        self.connected = False
+        self.running = False
+        self.coasting = False
+        self.btn_connect.text = "Connect UART"
+        self.update_controls()
+        self.refresh_readings()
+        if err_msg:
+            self.show_message("BLE Disconnected", err_msg)
+
     def send_command(self, command):
         clean_cmd = command.strip()
-        if not self.simulation_mode and self.uart_serial is not None and self.uart_serial.is_open:
-            try:
-                self.uart_serial.write((clean_cmd + "\n").encode("utf-8"))
-                print(f"[UART TX -> {self.uart_port_name}] {clean_cmd}")
-            except Exception as error:
-                print("UART write error:", error)
-                self.show_message("UART Write Error", str(error))
+        payload = (clean_cmd + "\n").encode("utf-8")
+
+        if not self.simulation_mode:
+            if self.transport_type in ("UART", "BT_SERIAL") and self.uart_serial and self.uart_serial.is_open:
+                try:
+                    self.uart_serial.write(payload)
+                    print(f"[{self.transport_type} TX -> {self.uart_port_name}] {clean_cmd}")
+                except Exception as error:
+                    print("Serial/BT write error:", error)
+                    self.show_message("Write Error", str(error))
+            elif self.transport_type == "BLE" and self.ble_client and self.ble_loop:
+                try:
+                    asyncio.run_coroutine_threadsafe(
+                        self.ble_client.write_gatt_char(CC41_CHAR_UUID, payload, response=False),
+                        self.ble_loop
+                    )
+                    print(f"[BLE TX -> {self.uart_port_name}] {clean_cmd}")
+                except Exception as error:
+                    print("BLE write error:", error)
+                    self.show_message("BLE Write Error", str(error))
         else:
             print(f"[SIMULATOR SENT TO UART] -> {clean_cmd}")
 
