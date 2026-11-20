@@ -32,6 +32,9 @@
 #pragma config LVP = ON        // Low-Voltage Programming Enabled
 
 #define OLED_ADDR 0x3C
+#define TCA9548A_ADDR 0x70
+#define OLED_RPM_CHANNEL 0
+#define OLED_TIMER_CHANNEL 1
 
 // Timer1 preload value for 100ms interval @ 4MHz (with 1:2 Prescaler)
 // 65536 - (100ms / (4 / 4MHz * 2)) = 65536 - 50000 = 15536 -> 0x3CB0
@@ -48,6 +51,14 @@ volatile unsigned char timer_100ms_ticks = 0;
 volatile unsigned char tach_flag = 0; 
 
 volatile unsigned long time_remaining_s = 0;
+
+static void display_Normal_Screens(void) {
+    i2c_MuxSelect(TCA9548A_ADDR, OLED_RPM_CHANNEL);
+    display_RPM_Display(OLED_ADDR, config_get_speed(), rpm, time_remaining_s);
+
+    i2c_MuxSelect(TCA9548A_ADDR, OLED_TIMER_CHANNEL);
+    display_Timer_Display(OLED_ADDR, time_remaining_s, config_get_duration());
+}
 
 void timer1_init(void) {
     // T1CON: Clock source Fosc/4 (1MHz), 1:2 Prescaler (500kHz ticker), Timer1 ON
@@ -148,11 +159,19 @@ int main(){
     pwm_init();
     timer1_init();
 
+    i2c_MuxSelect(TCA9548A_ADDR, OLED_RPM_CHANNEL);
     I2C_OLED_Init(OLED_ADDR);
     OLED_Clear(OLED_ADDR);
-
     I2C_OLED_Pos(OLED_ADDR, 0, 0);
-    OLED_PrintString(OLED_ADDR, "--- CENTRIFUGE ---");
+    OLED_PrintString(OLED_ADDR, "--- RPM / PWM ---");
+
+    i2c_MuxSelect(TCA9548A_ADDR, OLED_TIMER_CHANNEL);
+    I2C_OLED_Init(OLED_ADDR);
+    OLED_Clear(OLED_ADDR);
+    I2C_OLED_Pos(OLED_ADDR, 0, 0);
+    OLED_PrintString(OLED_ADDR, "--- TIMER ---");
+
+    display_Normal_Screens();
 
     INTCONbits.INTF = 0; // Clear the external interrupt flag
     INTCONbits.INTE = 0; // Disable the external interrupt (RA2)
@@ -173,11 +192,13 @@ int main(){
         }
 
         if (encoder_update(ENC_RPM) != 0) {
+            i2c_MuxSelect(TCA9548A_ADDR, OLED_RPM_CHANNEL);
             display_Setting_Screen(OLED_ADDR, config_get_speed(), active_get_speed(), 0);
             encoder_display_hold_ticks = ENCODER_DISPLAY_HOLD_TICKS;
         }
 
         if (encoder_update(ENC_TIME) != 0) {
+            i2c_MuxSelect(TCA9548A_ADDR, OLED_TIMER_CHANNEL);
             display_Setting_Screen(OLED_ADDR, config_get_duration(), active_get_duration(), 1);
             encoder_display_hold_ticks = ENCODER_DISPLAY_HOLD_TICKS;
         }
@@ -190,7 +211,7 @@ int main(){
                 encoder_display_hold_ticks = 0;
                 centrifuge_stop();
             }
-            display_RPM_Display(OLED_ADDR, config_get_speed(), rpm, time_remaining_s);
+            display_Normal_Screens();
         }
 
         if (centrifuge_state == CENTRIFUGE_RUNNING &&
@@ -257,7 +278,10 @@ int main(){
                             rpm, scaled_pwm_display, config_get_speed(), active_get_speed(),
                             (int)(centrifuge_state == CENTRIFUGE_RUNNING), time_remaining_s);
                 
+                    i2c_MuxSelect(TCA9548A_ADDR, OLED_RPM_CHANNEL);
                     display_RPM_Display(OLED_ADDR, config_get_speed(), rpm, time_remaining_s);
+                    i2c_MuxSelect(TCA9548A_ADDR, OLED_TIMER_CHANNEL);
+                    display_Timer_Display(OLED_ADDR, time_remaining_s, config_get_duration());
                 }
             }
         }

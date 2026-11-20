@@ -319,7 +319,17 @@ void display_RPM_Display(unsigned char Slave,
     OLED_PrintTemplate(Slave, 1, "TARGET:     0 RPM    ", target,       0, 9);
     OLED_PrintTemplate(Slave, 3, "ACTUAL:     0 RPM    ", current,      0, 9);
     OLED_PrintTemplate(Slave, 5, "DRIVE:      0%       ", duty_percent, 0, 9);
-    OLED_PrintTemplate(Slave, 7, "TIME:    00:00       ", remaining_s,  1, 9);
+    OLED_PrintLine(Slave, 7, "                     ");
+}
+
+// timer display for the second OLED.
+void display_Timer_Display(unsigned char Slave,
+                           uint16_t remaining_s,
+                           uint16_t set_s) {
+    OLED_PrintTemplate(Slave, 1, "TIME LEFT:  00:00    ", remaining_s, 1, 12);
+    OLED_PrintTemplate(Slave, 3, "SET TIME:   00:00    ", set_s,       1, 12);
+    OLED_PrintLine(Slave, 5, "                     ");
+    OLED_PrintLine(Slave, 7, "                     ");
 }
 
 
