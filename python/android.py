@@ -389,10 +389,6 @@ class CentrifugeController(App):
         self.connected = False
         self.uart_serial = None
         self.uart_port_name = None
-        self.simulation_mode = True
-        self.connected = False
-        self.uart_serial = None
-        self.uart_port_name = None
         self.transport_type = "SIM"  # "SIM", "UART", "BT_SERIAL", "BLE"
         self.simulation_mode = True
         self.port_map = {}
@@ -885,7 +881,7 @@ class CentrifugeController(App):
 
     def build_graph(self):
         layout = self.make_page(("Live Performance Graph", "graph"), scroll=False)
-        self.graph_summary = make_label("LIVE  ·  Preset: Default | Target: 1000 RPM", size=13, height=38)
+        self.graph_summary = make_label("LIVE  ┬╖  Preset: Default | Target: 1000 RPM", size=13, height=38)
         layout.add_widget(self.graph_summary)
         self.graph_values = make_label("Actual: 0 RPM | PWM: 0% | Time: 0 s", size=13, height=35)
         layout.add_widget(self.graph_values)
@@ -1010,7 +1006,7 @@ class CentrifugeController(App):
         self.mini_graph.set_samples([])
         self.live_graph.set_samples(samples)
         self.live_graph.show_live()
-        self.graph_summary.text = (f"SAVED  ·  {run.get('profile', 'Default')} | "
+        self.graph_summary.text = (f"SAVED  ┬╖  {run.get('profile', 'Default')} | "
                                    f"Target: {run.get('target_rpm', 0)} RPM | "
                                    f"Duration: {run.get('duration_seconds', 0)} s")
         self.graph_values.text = "Saved run - drag to scroll, tap to inspect values"
@@ -1257,7 +1253,7 @@ class CentrifugeController(App):
         self.fault_label.text = f"Fault: {self.fault or 'None'}"
         if self.viewing_saved_run:
             return
-        self.graph_summary.text = (f"LIVE  ·  Preset: {self.current_program['name']} | "
+        self.graph_summary.text = (f"LIVE  ┬╖  Preset: {self.current_program['name']} | "
                                    f"Target: {self.target_rpm:.0f} RPM | "
                                    f"Duration: {self.current_program['duration']} s")
         if self.live_graph.selected is None or self.live_graph.follow_live:
@@ -1336,8 +1332,8 @@ class CentrifugeController(App):
         else:
             # Preserve the firmware's command spacing without blocking Kivy.
             duration = int(self.current_program["duration"])
-            Clock.schedule_once(lambda dt, value=duration: self.send_command(f"SET TIME {value}"), 1.0)
-            Clock.schedule_once(lambda dt: self.send_command("START"), 2.0)
+            Clock.schedule_once(lambda dt, value=duration, run=self.run_started_at: self.send_command(f"SET TIME {value}") if self.running and self.connected and not self.fault and self.run_started_at == run else None, 1.0)
+            Clock.schedule_once(lambda dt, run=self.run_started_at: self.send_command("START") if self.running and self.connected and not self.fault and self.run_started_at == run else None, 2.0)
 
     def stop_run(self, instance):
         if self.running:

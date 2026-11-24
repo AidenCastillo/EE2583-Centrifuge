@@ -1,0 +1,35 @@
+#ifndef STATE_H
+#define STATE_H
+
+#include <stdint.h>
+
+struct RunConfig {
+    uint16_t target_rpm;
+    uint16_t duration_s;
+};
+
+extern struct RunConfig edit_config;
+extern struct RunConfig active_config;
+
+typedef enum {
+    CENTRIFUGE_IDLE,
+    CENTRIFUGE_RUNNING,
+    CENTRIFUGE_COMPLETE,
+    CENTRIFUGE_FAULT
+} CentrifugeState;
+
+extern CentrifugeState centrifuge_state;
+
+void config_set_speed(uint16_t value);
+void config_set_duration(uint16_t value);
+uint16_t config_get_speed();
+uint16_t config_get_duration();
+
+uint16_t active_get_speed();
+uint16_t active_get_duration();
+
+void centrifuge_start();
+void centrifuge_stop();
+void centrifuge_reset();
+
+#endif // STATE_H
