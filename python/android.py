@@ -2,6 +2,7 @@
 #mkdir -p ~/centrifuge_build
 # cp /mnt/d/source/EE2583-Centrifuge/python/android.py ~/centrifuge_build/main.py
 # cp /mnt/d/source/EE2583-Centrifuge/python/buildozer.spec ~/centrifuge_build/
+# cp -r /mnt/d/source/EE2583-Centrifuge/python/java_src ~/centrifuge_build/java_src
 # cd ~/centrifuge_build
 #buildozer -v android debug
 #cp bin/*.apk /mnt/d/source/EE2583-Centrifuge/
@@ -36,9 +37,11 @@ from kivy.utils import platform  # Kivy utility to detect the operating system
 
 # Platform-specific communication imports
 if platform == "android":
-    from jnius import autoclass
-    BluetoothAdapter = autoclass('android.bluetooth.BluetoothAdapter')
-    UUID = autoclass('java.util.UUID')
+    from jnius import autoclass, PythonJavaClass, java_method
+    from android import mActivity
+    Build = autoclass('android.os.Build$VERSION')
+    Manifest = autoclass('android.Manifest$permission')
+    PackageManager = autoclass('android.content.pm.PackageManager')
     serial = None
     list_ports = None
     BleakScanner = None
@@ -65,6 +68,35 @@ TARGET_BT_NAME = "CC41-A"
 # CC41-A / HM-10 BLE UART Service & Characteristic UUIDs
 CC41_SERVICE_UUID = "0000ffe0-0000-1000-8000-00805f9b34fb"
 CC41_CHAR_UUID = "0000ffe1-0000-1000-8000-00805f9b34fb"
+
+
+def _create_android_ble_listener(controller):
+    class AndroidBleListener(PythonJavaClass):
+        __javainterfaces__ = ['org/ee2583/centrifuge/BluetoothController$Listener']
+        __javacontext__ = 'app'
+
+        def __init__(self):
+            super().__init__()
+
+        @java_method('(Ljava/lang/String;Ljava/lang/String;)V')
+        def onDeviceFound(self, name, address):
+            Clock.schedule_once(
+                lambda dt: controller._on_android_ble_device_found(name, address), 0
+            )
+
+        @java_method('()V')
+        def onConnected(self):
+            Clock.schedule_once(lambda dt: controller._on_android_ble_connected(), 0)
+
+        @java_method('([B)V')
+        def onData(self, data):
+            controller._on_android_ble_data(bytes(data))
+
+        @java_method('(Ljava/lang/String;)V')
+        def onError(self, message):
+            controller._on_android_ble_error(str(message))
+
+    return AndroidBleListener()
 
 
 # Color Palette
@@ -389,6 +421,10 @@ class CentrifugeController(App):
         self.ble_client = None
         self.ble_loop = None
         self.ble_rx_buffer = ""
+        self._android_ble_controller = None
+        self._android_ble_listener = None
+        self._android_ble_scan_started = False
+        self.android_ble_devices = {}
 
         self.running = False
         self.device_stage = 0
@@ -481,6 +517,16 @@ class CentrifugeController(App):
             except Exception as error:
                 print("Error closing BLE:", error)
             self.ble_client = None
+
+        if platform == "android":
+            try:
+                if self._android_ble_controller is not None:
+                    self._android_ble_controller.close()
+            except Exception as error:
+                print("Error closing Bluetooth:", error)
+            self._android_ble_scan_started = False
+            self._android_ble_controller = None
+            self._android_ble_listener = None
 
         self.uart_port_name = None
 
@@ -638,7 +684,7 @@ class CentrifugeController(App):
         heading.bold = True
         layout.add_widget(heading)
 
-        card_height = dp(170) if platform != "android" else dp(115)
+        card_height = dp(170) if platform != "android" else dp(185)
         connection_card = Card(orientation="vertical", size_hint_y=None, height=card_height)
         self.status_label = make_label("DISCONNECTED  |  UART / Simulation", size=14, height=32)
         self.status_label.bold = True
@@ -659,8 +705,24 @@ class CentrifugeController(App):
             port_row.add_widget(self.port_spinner)
             port_row.add_widget(btn_scan)
             connection_card.add_widget(port_row)
+        else:
+            ble_row = BoxLayout(size_hint_y=None, height=dp(44), spacing=dp(8))
+            self.android_ble_spinner = Spinner(
+                text="Tap Scan to find BLE devices",
+                values=[],
+                size_hint_x=0.72,
+                font_size=dp(12)
+            )
+            self.btn_ble_scan = make_button(
+                "Scan", self._start_android_bluetooth, LIGHT_TAN
+            )
+            self.btn_ble_scan.size_hint_x = 0.28
+            self.btn_ble_scan.height = dp(44)
+            ble_row.add_widget(self.android_ble_spinner)
+            ble_row.add_widget(self.btn_ble_scan)
+            connection_card.add_widget(ble_row)
 
-        btn_text = "Connect UART" if platform != "android" else "Connect Bluetooth"
+        btn_text = "Connect UART" if platform != "android" else "Connect Selected"
         self.btn_connect = make_button(btn_text, self.connect_transport, BROWN)
         connection_card.add_widget(self.btn_connect)
         layout.add_widget(connection_card)
@@ -1318,12 +1380,7 @@ class CentrifugeController(App):
 
     def connect_transport(self, instance):
         if platform == "android":
-            self.simulation_mode = True
-            self.transport_type = "SIM"
-            self.connected = True
-            self.btn_connect.text = "Reconnect Simulation"
-            self.update_controls()
-            self.refresh_readings()
+            self._connect_selected_android_device()
             return
 
         self.close_transport()
@@ -1382,6 +1439,128 @@ class CentrifugeController(App):
         self.update_controls()
         self.refresh_readings()
 
+    def _android_bluetooth_permissions(self):
+        if Build.SDK_INT >= 31:
+            return [
+                Manifest.BLUETOOTH_SCAN,
+                Manifest.BLUETOOTH_CONNECT,
+                Manifest.ACCESS_FINE_LOCATION
+            ]
+        return [Manifest.ACCESS_FINE_LOCATION]
+
+    def _start_android_bluetooth(self, *_):
+        if platform != "android":
+            return
+        try:
+            self.android_ble_devices = {}
+            self.android_ble_spinner.values = []
+            self.android_ble_spinner.text = "Scanning for BLE devices..."
+            self.connected = False
+            self.simulation_mode = True
+            self.transport_type = "SIM"
+            self.update_controls()
+            self.refresh_readings()
+            if self._android_ble_controller is not None:
+                self._android_ble_controller.close()
+                self._android_ble_controller = None
+                self._android_ble_listener = None
+            permissions = self._android_bluetooth_permissions()
+            missing = [
+                permission for permission in permissions
+                if mActivity.checkSelfPermission(permission) != PackageManager.PERMISSION_GRANTED
+            ]
+            if missing:
+                mActivity.requestPermissions(missing, 4101)
+                self.btn_ble_scan.text = "Allow access"
+                return
+
+            AndroidBluetoothController = autoclass(
+                'org.ee2583.centrifuge.BluetoothController'
+            )
+            self._android_ble_listener = _create_android_ble_listener(self)
+            self._android_ble_controller = AndroidBluetoothController(
+                mActivity, self._android_ble_listener
+            )
+            self._android_ble_controller.startScan()
+            self._android_ble_scan_started = True
+            self.btn_ble_scan.text = "Scanning..."
+            Clock.schedule_once(self._android_ble_scan_timeout, 15)
+        except Exception as error:
+            self._on_android_ble_error(str(error))
+
+    def _android_ble_scan_timeout(self, _dt):
+        if not self._android_ble_scan_started:
+            return
+        try:
+            self._android_ble_controller.stopScan()
+        except Exception as error:
+            print("Error stopping Bluetooth scan:", error)
+        self._android_ble_scan_started = False
+        self.btn_ble_scan.text = "Scan Again"
+        if self.android_ble_devices:
+            self.android_ble_spinner.text = next(iter(self.android_ble_devices))
+        else:
+            self.android_ble_spinner.text = "No BLE devices found"
+            self.show_message(
+                "No BLE Devices Found",
+                "No Bluetooth LE advertisements were detected. Keep the device powered on and scan again."
+            )
+
+    def _on_android_ble_device_found(self, name, address):
+        display_name = str(name or "").strip() or "Unnamed BLE device"
+        label = f"{display_name} [{address}]"
+        selected = self.android_ble_spinner.text
+        for existing_label, existing_address in list(self.android_ble_devices.items()):
+            if existing_address == address and existing_label != label:
+                del self.android_ble_devices[existing_label]
+        self.android_ble_devices[label] = address
+        labels = sorted(self.android_ble_devices)
+        self.android_ble_spinner.values = labels
+        if selected not in labels:
+            self.android_ble_spinner.text = label
+
+    def _connect_selected_android_device(self):
+        selected = self.android_ble_spinner.text
+        address = self.android_ble_devices.get(selected)
+        if address is None:
+            self.show_message("Select a Device", "Scan for BLE devices, then select one to connect.")
+            return
+        if self._android_ble_controller is None:
+            self.show_message("Scan Required", "Scan for devices before connecting.")
+            return
+        self._android_ble_scan_started = False
+        self.uart_port_name = selected.split(" [", 1)[0]
+        self.btn_connect.text = f"Connecting {self.uart_port_name}..."
+        try:
+            self._android_ble_controller.connect(address)
+        except Exception as error:
+            self._on_android_ble_error(str(error))
+
+    def _on_android_ble_connected(self):
+        self._android_ble_scan_started = False
+        self.uart_port_name = self.uart_port_name or TARGET_BT_NAME
+        self.transport_type = "BLE"
+        self.simulation_mode = False
+        self.connected = True
+        self.fault = None
+        self.btn_connect.text = f"Reconnect ({self.uart_port_name})"
+        self.update_controls()
+        self.refresh_readings()
+        self.send_command(f"SET SPEED {int(self.target_rpm)}")
+        self.send_command(f"SET TIME {int(self.current_program['duration'])}")
+        self.send_command("STATUS")
+
+    def _on_android_ble_data(self, data):
+        self.ble_rx_buffer += data.decode("utf-8", errors="ignore")
+        while "\n" in self.ble_rx_buffer:
+            line, self.ble_rx_buffer = self.ble_rx_buffer.split("\n", 1)
+            clean = line.strip()
+            if clean:
+                Clock.schedule_once(lambda dt, l=clean: self.handle_uart_line(l), 0)
+
+    def _on_android_ble_error(self, message):
+        Clock.schedule_once(lambda dt: self._on_ble_disconnected(message), 0)
+
     def _connect_ble_thread(self, port_info):
         loop = asyncio.new_event_loop()
         asyncio.set_event_loop(loop)
@@ -1423,11 +1602,25 @@ class CentrifugeController(App):
         self.send_command("STATUS")
 
     def _on_ble_disconnected(self, err_msg):
+        if platform == "android":
+            if self._android_ble_controller is not None:
+                try:
+                    self._android_ble_controller.close()
+                except Exception as error:
+                    print("Error closing Bluetooth:", error)
+            self._android_ble_controller = None
+            self._android_ble_listener = None
         self.ble_client = None
         self.connected = False
         self.running = False
         self.coasting = False
-        self.btn_connect.text = "Connect UART"
+        self.simulation_mode = True
+        self.transport_type = "SIM"
+        if platform == "android":
+            self.btn_connect.text = "Connect Selected"
+            self.btn_ble_scan.text = "Scan"
+        else:
+            self.btn_connect.text = "Connect UART"
         self.update_controls()
         self.refresh_readings()
         if err_msg:
@@ -1451,6 +1644,13 @@ class CentrifugeController(App):
                         self.ble_client.write_gatt_char(CC41_CHAR_UUID, payload, response=False),
                         self.ble_loop
                     )
+                    print(f"[BLE TX -> {self.uart_port_name}] {clean_cmd}")
+                except Exception as error:
+                    print("BLE write error:", error)
+                    self.show_message("BLE Write Error", str(error))
+            elif self.transport_type == "BLE" and platform == "android":
+                try:
+                    self._android_ble_controller.write(payload)
                     print(f"[BLE TX -> {self.uart_port_name}] {clean_cmd}")
                 except Exception as error:
                     print("BLE write error:", error)
