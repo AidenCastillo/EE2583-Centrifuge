@@ -23,6 +23,9 @@ static long integral_error = 0;
 static long last_error = 0;
 
 static void pwm_init(void) {
+    LATCbits.LATC7 = 0;
+    ANSELCbits.ANSC7 = 0;
+    TRISCbits.TRISC7 = 0;
     ANSELCbits.ANSC3 = 0; 
     TRISCbits.TRISC3 = 0; 
 
@@ -51,6 +54,18 @@ static void set_fan_speed(unsigned int duty_cycle) {
 
     CCPR2L = (duty_cycle >> 2);
     CCP2CON = (CCP2CON & 0xCF) | ((duty_cycle & 0x03) << 4);
+}
+
+static void set_fan_power(unsigned char enabled) {
+    LATCbits.LATC7 = enabled ? 1 : 0;
+}
+
+static void fan_emergency_stop(void) {
+    set_fan_power(0);
+    set_fan_speed(0);
+    current_pwm_output = 0;
+    integral_error = 0;
+    last_error = 0;
 }
 
 void set_duration(unsigned long duration_s) {

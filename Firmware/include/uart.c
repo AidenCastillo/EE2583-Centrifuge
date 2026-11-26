@@ -62,19 +62,21 @@ void clockAndpin_config(){
     OPTION_REG  = 0XC5;  // Set up timer 0
     
     // TRISA Configuration: 0x14 = 0b00010100
-    // RA5=Input(Tachometer), RA2=Output(LED), RA1=Output(Buzzer), RA0=Output(E-BRAKE-signal)
-    // RB7=Input(E-BRAKE-Input) 
+    // RA5=Input(Tachometer), RA1=Output(Speed-in-range), RB7=Input(Emergency-brake)
+    // RC1=Input(Lid switch), RC2=Output(Buzzer), RC7=Output(Fan-power MOSFET enable)
     TRISA       = 0X20;  // RA5 input, RA2 output, RA1 output
     TRISB       = 0X80;  // RB7 input
-    TRISC       = 0X20;  // RC5 input
+    TRISC       = 0X22;  // RC1 lid switch and RC5 UART RX inputs
     
     PORTA       = 0;
     LATA        = (1<<2) | (1<<1) | (1<<0);  // RA2 high, RA1 high, RA0 high
-    LATC        = (1<<6);         // RC6 (LED) high
+    LATC        = (1<<6);         // RC6 (LED) high; RC2 buzzer low
     
     ANSELA      = 0X00; 
     ANSELB      = 0X00; 
     ANSELC      = 0X00; 
+    WPUCbits.WPUC1 = 1;  // Open switch or broken wire reads as lid open.
+    OPTION_REGbits.nWPUEN = 0;
     
     // Interrupt on change
     IOCBP       = 0x00; // Disable Port B positive edge
@@ -142,8 +144,14 @@ void uart_command_handler(void) {
         printf("OK TIME %u\r\n", req);
     }
     else if (starts_with(p, "START")) {
-        centrifuge_start();
-        printf("OK START\r\n");
+        if (PORTBbits.RB7 == 0) {
+            printf("ERR BRAKE_ACTIVE\r\n");
+        } else if (PORTCbits.RC1 != 0) {
+            printf("ERR LID_OPEN\r\n");
+        } else {
+            centrifuge_start();
+            printf("OK START\r\n");
+        }
     }
     else if (starts_with(p, "STOP")) {
         centrifuge_stop();
