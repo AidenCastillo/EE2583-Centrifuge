@@ -7,6 +7,7 @@
 #define BENCHMARK
 #define NATIVE_TESTING
 #define FAN_PWM_INVERTED 0
+#define MAGNET_SWITCH_TEST 0
 /*Xtal Macro*/
 #define _XTAL_FREQ 4000000.0    /*for 4mhz*/
 #define ScanNum  1    //Set to 1 initially, then 4 pads

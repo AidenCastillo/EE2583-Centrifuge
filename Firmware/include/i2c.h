@@ -35,4 +35,7 @@ void i2c_Address(unsigned char address, unsigned char mode);
 // i2c_Read - Reads a byte from Slave device
 unsigned char i2c_Read(unsigned char ack);
 
+// Select a TCA9548A multiplexer channel (0-7).
+void i2c_MuxSelect(unsigned char address, unsigned char channel);
+
 #endif // I2C_H

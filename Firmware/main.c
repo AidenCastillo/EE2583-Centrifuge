@@ -32,6 +32,12 @@
 #pragma config LVP = ON        // Low-Voltage Programming Enabled
 
 #define OLED_ADDR 0x3C
+#define TCA9548A_ADDR 0x70
+#define OLED_RPM_CHANNEL 0
+#define OLED_TIMER_CHANNEL 1
+#define BUZZER_PHASE_TICKS 2
+#define BUZZER_PULSE_COUNT 5
+#define E_BRAKE_SCREEN_TICKS 30
 
 // Timer1 preload value for 100ms interval @ 4MHz (with 1:2 Prescaler)
 // 65536 - (100ms / (4 / 4MHz * 2)) = 65536 - 50000 = 15536 -> 0x3CB0
@@ -48,6 +54,143 @@ volatile unsigned char timer_100ms_ticks = 0;
 volatile unsigned char tach_flag = 0; 
 
 volatile unsigned long time_remaining_s = 0;
+static volatile unsigned char buzzer_active = 0;
+static volatile unsigned char buzzer_on = 0;
+static volatile unsigned char buzzer_phase_ticks = 0;
+static volatile unsigned char buzzer_pulses_remaining = 0;
+static volatile unsigned char buzzer_lid_alarm = 0;
+static volatile unsigned char ebrake_screen_ticks_remaining = 0;
+
+static void buzzer_stop(void) {
+    buzzer_active = 0;
+    buzzer_on = 0;
+    buzzer_phase_ticks = 0;
+    buzzer_pulses_remaining = 0;
+    buzzer_lid_alarm = 0;
+    LATCbits.LATC2 = 0;
+}
+
+static void buzzer_start_sequence(unsigned char lid_alarm) {
+    buzzer_stop();
+    buzzer_pulses_remaining = BUZZER_PULSE_COUNT;
+    buzzer_lid_alarm = lid_alarm;
+    buzzer_on = 1;
+    LATCbits.LATC2 = 1;
+    buzzer_active = 1;
+}
+
+static unsigned char ebrake_screen_active(void) {
+    return ebrake_screen_ticks_remaining > 0;
+}
+
+static void display_EBrake_Screen(unsigned char channel, const char *reason) {
+    i2c_MuxSelect(TCA9548A_ADDR, channel);
+    OLED_Clear(OLED_ADDR);
+    I2C_OLED_Pos(OLED_ADDR, 0, 0);
+    OLED_PrintString(OLED_ADDR, "E-BRAKE ACTIVE");
+    I2C_OLED_Pos(OLED_ADDR, 2, 0);
+    OLED_PrintString(OLED_ADDR, reason);
+}
+
+static void display_EBrake_Screens(void) {
+    const char *reason = PORTBbits.RB7 == 0 ? "BRAKE INPUT" : "LID OPEN";
+    display_EBrake_Screen(OLED_RPM_CHANNEL, reason);
+    display_EBrake_Screen(OLED_TIMER_CHANNEL, reason);
+}
+
+static void initialize_OLED(unsigned char channel, const char *startup_text) {
+    i2c_MuxSelect(TCA9548A_ADDR, channel);
+    I2C_OLED_Init(OLED_ADDR);
+    OLED_Clear(OLED_ADDR);
+    I2C_OLED_Pos(OLED_ADDR, 0, 0);
+    OLED_PrintString(OLED_ADDR, startup_text);
+}
+
+static void display_Timer_Screen(unsigned char force_refresh) {
+#if MAGNET_SWITCH_TEST
+    static unsigned char last_lid_state = 0xFF;
+    unsigned char lid_closed = PORTCbits.RC1 == 0;
+
+    if (!force_refresh && last_lid_state == lid_closed) {
+        return;
+    }
+
+    i2c_MuxSelect(TCA9548A_ADDR, OLED_TIMER_CHANNEL);
+    OLED_Clear(OLED_ADDR);
+    I2C_OLED_Pos(OLED_ADDR, 0, 0);
+    OLED_PrintString(OLED_ADDR, "MAGNET SWITCH");
+    I2C_OLED_Pos(OLED_ADDR, 2, 0);
+    OLED_PrintString(OLED_ADDR, lid_closed ? "LID CLOSED" : "LID OPEN");
+    last_lid_state = lid_closed;
+#else
+    (void)force_refresh;
+    i2c_MuxSelect(TCA9548A_ADDR, OLED_TIMER_CHANNEL);
+    display_Timer_Display(OLED_ADDR, time_remaining_s, config_get_duration());
+#endif
+}
+
+static void display_Screens(void) {
+    static unsigned char ebrake_screen_was_shown = 0;
+
+    if (ebrake_screen_active()) {
+        display_EBrake_Screens();
+        ebrake_screen_was_shown = 1;
+        return;
+    }
+
+    if (ebrake_screen_was_shown) {
+        initialize_OLED(OLED_RPM_CHANNEL, "--- RPM / PWM ---");
+        initialize_OLED(OLED_TIMER_CHANNEL, "--- TIMER ---");
+        ebrake_screen_was_shown = 0;
+    }
+
+    i2c_MuxSelect(TCA9548A_ADDR, OLED_RPM_CHANNEL);
+    display_RPM_Display(OLED_ADDR, config_get_speed(), rpm, time_remaining_s);
+
+    display_Timer_Screen(1);
+}
+
+static void update_safety_display(void) {
+    static unsigned char displayed_safety_state = 0xFF;
+    unsigned char safety_active = ebrake_screen_active();
+
+    if (safety_active != displayed_safety_state) {
+        display_Screens();
+        displayed_safety_state = safety_active;
+    }
+}
+
+static void update_fan_power(void) {
+    static unsigned char previous_brake_active = 0;
+    unsigned char brake_active = PORTBbits.RB7 == 0;
+
+    if (brake_active && !previous_brake_active) {
+        ebrake_screen_ticks_remaining = E_BRAKE_SCREEN_TICKS;
+    }
+    previous_brake_active = brake_active;
+
+    if (brake_active) {
+        centrifuge_stop();
+        fan_emergency_stop();
+        buzzer_stop();
+        return;
+    }
+
+    if (centrifuge_state == CENTRIFUGE_RUNNING && PORTCbits.RC1 != 0) {
+        centrifuge_stop();
+        fan_emergency_stop();
+        ebrake_screen_ticks_remaining = E_BRAKE_SCREEN_TICKS;
+        buzzer_start_sequence(1);
+        return;
+    }
+
+    if (centrifuge_state != CENTRIFUGE_COMPLETE &&
+        buzzer_active && !buzzer_lid_alarm) {
+        buzzer_stop();
+    }
+
+    set_fan_power(centrifuge_state == CENTRIFUGE_RUNNING);
+}
 
 void timer1_init(void) {
     // T1CON: Clock source Fosc/4 (1MHz), 1:2 Prescaler (500kHz ticker), Timer1 ON
@@ -91,6 +234,25 @@ void __interrupt() ISR(void) {
         
         timer_100ms_ticks++;
         tach_flag = 1;       
+
+        if (ebrake_screen_ticks_remaining > 0) {
+            ebrake_screen_ticks_remaining--;
+        }
+
+        if (buzzer_active && ++buzzer_phase_ticks >= BUZZER_PHASE_TICKS) {
+            buzzer_phase_ticks = 0;
+            if (buzzer_on) {
+                LATCbits.LATC2 = 0;
+                buzzer_on = 0;
+                buzzer_pulses_remaining--;
+                if (buzzer_pulses_remaining == 0) {
+                    buzzer_active = 0;
+                }
+            } else {
+                LATCbits.LATC2 = 1;
+                buzzer_on = 1;
+            }
+        }
         
         if (timer_100ms_ticks >= 10) { 
             timer_100ms_ticks = 0; 
@@ -148,11 +310,10 @@ int main(){
     pwm_init();
     timer1_init();
 
-    I2C_OLED_Init(OLED_ADDR);
-    OLED_Clear(OLED_ADDR);
+    initialize_OLED(OLED_RPM_CHANNEL, "--- RPM / PWM ---");
+    initialize_OLED(OLED_TIMER_CHANNEL, "--- TIMER ---");
 
-    I2C_OLED_Pos(OLED_ADDR, 0, 0);
-    OLED_PrintString(OLED_ADDR, "--- CENTRIFUGE ---");
+    display_Screens();
 
     INTCONbits.INTF = 0; // Clear the external interrupt flag
     INTCONbits.INTE = 0; // Disable the external interrupt (RA2)
@@ -165,37 +326,52 @@ int main(){
     CentrifugeState previous_state = CENTRIFUGE_IDLE;
 
     while(1) {
-        if (PORTBbits.RB7 == 0) {
-            centrifuge_stop();
+        update_fan_power();
+        update_safety_display();
+#if MAGNET_SWITCH_TEST
+        if (!ebrake_screen_active()) {
+            display_Timer_Screen(0);
         }
+#endif
         if (command_ready) {
             uart_command_handler();
         }
 
         if (encoder_update(ENC_RPM) != 0) {
-            display_Setting_Screen(OLED_ADDR, config_get_speed(), active_get_speed(), 0);
+            if (!ebrake_screen_active()) {
+                i2c_MuxSelect(TCA9548A_ADDR, OLED_RPM_CHANNEL);
+                display_Setting_Screen(OLED_ADDR, config_get_speed(), active_get_speed(), 0);
+            }
             encoder_display_hold_ticks = ENCODER_DISPLAY_HOLD_TICKS;
         }
 
         if (encoder_update(ENC_TIME) != 0) {
-            display_Setting_Screen(OLED_ADDR, config_get_duration(), active_get_duration(), 1);
+            if (!ebrake_screen_active()) {
+                i2c_MuxSelect(TCA9548A_ADDR, OLED_TIMER_CHANNEL);
+                display_Setting_Screen(OLED_ADDR, config_get_duration(), active_get_duration(), 1);
+#if MAGNET_SWITCH_TEST
+                display_Timer_Screen(1);
+#endif
+            }
             encoder_display_hold_ticks = ENCODER_DISPLAY_HOLD_TICKS;
         }
 
         if (encoder_confirm_pressed()) {
-            if (encoder_display_hold_ticks == 0 &&
+            if (PORTBbits.RB7 != 0 && PORTCbits.RC1 == 0 &&
+                encoder_display_hold_ticks == 0 &&
                 centrifuge_state != CENTRIFUGE_RUNNING) {
                 centrifuge_start();
             } else {
                 encoder_display_hold_ticks = 0;
                 centrifuge_stop();
             }
-            display_RPM_Display(OLED_ADDR, config_get_speed(), rpm, time_remaining_s);
+            display_Screens();
         }
 
         if (centrifuge_state == CENTRIFUGE_RUNNING &&
             previous_state != CENTRIFUGE_RUNNING) {
             time_remaining_s = active_get_duration();
+            buzzer_stop();
         }
         previous_state = centrifuge_state;
         // Check if 1 second has elapsed
@@ -224,6 +400,7 @@ int main(){
 
                 if (time_remaining_s == 0) {
                     centrifuge_state = CENTRIFUGE_COMPLETE;
+                    buzzer_start_sequence(0);
                 }
             } 
             else {
@@ -257,10 +434,12 @@ int main(){
                             rpm, scaled_pwm_display, config_get_speed(), active_get_speed(),
                             (int)(centrifuge_state == CENTRIFUGE_RUNNING), time_remaining_s);
                 
-                    display_RPM_Display(OLED_ADDR, config_get_speed(), rpm, time_remaining_s);
+                    display_Screens();
                 }
             }
         }
+
+        update_fan_power();
     }
     return 0;
 }

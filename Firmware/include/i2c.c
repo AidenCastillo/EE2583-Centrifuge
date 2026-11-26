@@ -79,3 +79,13 @@ unsigned char i2c_Read(unsigned char ack)
 
 	return( i2cReadData );
 }
+
+void i2c_MuxSelect(unsigned char address, unsigned char channel)
+{
+    if (channel > 7) channel = 7;
+
+    i2c_Start();
+    i2c_Address(address, I2C_WRITE);
+    i2c_Write(1 << channel);
+    i2c_Stop();
+}
