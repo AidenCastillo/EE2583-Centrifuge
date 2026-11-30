@@ -18,7 +18,7 @@ from kivy.core.window import Window
 from kivy.clock import Clock
 from kivy.metrics import dp
 from kivy.uix.popup import Popup
-from kivy.uix.spinner import Spinner
+from kivy.uix.spinner import Spinner, SpinnerOption
 from kivy.uix.screenmanager import ScreenManager, Screen
 from kivy.uix.scrollview import ScrollView
 from kivy.uix.gridlayout import GridLayout
@@ -214,6 +214,17 @@ class Card(BoxLayout):
 
     def set_fill(self, rgba):
         self._card_color.rgba = rgba
+
+
+class PresetSpinnerOption(SpinnerOption):
+    """Readable options in the saved-preset dropdown."""
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        self.background_normal = ""
+        self.background_down = ""
+        self.background_color = LIGHT_TAN
+        self.color = BROWN
+        self.font_size = dp(16)
 
 
 class RPMGauge(Widget):
@@ -472,6 +483,8 @@ class CentrifugeController(App):
         # Create navigation manager
         self.manager = ScreenManager()
         self.page_scrollviews = {}
+        self.navigation_history = []
+        self.editing_profile_name = None
 
         # Create all screens
         self.build_control()
@@ -614,10 +627,23 @@ class CentrifugeController(App):
 
 
     def go_to(self, screen_name):
+        previous = self.manager.current
+        if previous != screen_name:
+            self.navigation_history.append(previous)
         self.manager.current = screen_name
         self.update_navigation()
         if screen_name in self.page_scrollviews:
             Clock.schedule_once(lambda dt: setattr(self.page_scrollviews[screen_name], "scroll_y", 1), 0)
+
+    def go_back(self, instance=None):
+        while self.navigation_history:
+            previous = self.navigation_history.pop()
+            if previous in self.manager.screen_names and previous != self.manager.current:
+                self.manager.current = previous
+                self.update_navigation()
+                return
+        self.manager.current = "control"
+        self.update_navigation()
 
     def make_navigation(self):
         nav = BoxLayout(size_hint_y=None, height=dp(70), spacing=dp(5), padding=[dp(7), dp(7)])
@@ -655,6 +681,12 @@ class CentrifugeController(App):
             header._bg = Rectangle()
         header.bind(pos=lambda w, _: setattr(w._bg, 'pos', w.pos),
                     size=lambda w, _: setattr(w._bg, 'size', w.size))
+        if title[1] != "control":
+            back = make_button("< Back", self.go_back, LIGHT_TAN)
+            back.size_hint_x = None
+            back.width = dp(92)
+            back.font_size = dp(13)
+            header.add_widget(back)
         header.add_widget(Label(text="CENTRIFUGE  /  CONTROL", color=WHITE,
                                 font_size=dp(18), bold=True))
         root.add_widget(header)
@@ -805,10 +837,18 @@ class CentrifugeController(App):
 
     def build_load(self):
         layout = self.make_page(("Load Preset", "load"))
-        self.load_spinner = Spinner(text="Select a saved profile", values=[],
-                                    size_hint_y=None, height=dp(48))
+        self.load_spinner = Spinner(
+            text="Select a saved profile", values=[],
+            size_hint_y=None, height=dp(48),
+            option_cls=PresetSpinnerOption,
+            background_normal="", background_down="",
+            background_color=LIGHT_TAN, color=BROWN,
+            font_size=dp(16)
+        )
         layout.add_widget(self.load_spinner)
         layout.add_widget(make_button("Load Selected Profile", self.load_profile))
+        layout.add_widget(make_button("Edit Selected Preset", self.edit_selected_profile, LIGHT_TAN))
+        layout.add_widget(make_button("Delete Selected Preset", self.confirm_delete_profile, RED))
 
     def build_create(self):
         layout = self.make_page(("Create Preset", "create"))
@@ -818,7 +858,79 @@ class CentrifugeController(App):
         for field in (self.profile_name_input, self.profile_rpm_input,
                       self.profile_duration_input):
             layout.add_widget(field)
-        layout.add_widget(make_button("Create / Save Profile", self.save_profile))
+        self.profile_save_button = make_button("Create / Save Profile", self.save_profile)
+        layout.add_widget(self.profile_save_button)
+        layout.add_widget(make_button("Cancel Editing / New Preset", self.reset_profile_editor, LIGHT_TAN))
+
+    def selected_profile(self):
+        selected = self.load_spinner.text
+        return next((profile for profile in self.profiles
+                     if profile.get("name") == selected), None)
+
+    def edit_selected_profile(self, instance=None):
+        if self.running or self.coasting:
+            self.show_message("Busy", "Wait for the current run to finish.")
+            return
+        profile = self.selected_profile()
+        if profile is None:
+            self.show_message("Select Preset", "Choose a saved preset first.")
+            return
+        self.editing_profile_name = profile["name"]
+        self.profile_name_input.text = profile["name"]
+        self.profile_rpm_input.text = str(profile["rpm"])
+        self.profile_duration_input.text = str(profile["duration"])
+        self.profile_save_button.text = "Save Changes"
+        self.go_to("create")
+
+    def reset_profile_editor(self, instance=None):
+        self.editing_profile_name = None
+        self.profile_name_input.text = ""
+        self.profile_rpm_input.text = "1000"
+        self.profile_duration_input.text = "60"
+        self.profile_save_button.text = "Create / Save Profile"
+
+    def confirm_delete_profile(self, instance=None):
+        if self.running or self.coasting:
+            self.show_message("Busy", "Wait for the current run to finish.")
+            return
+        profile = self.selected_profile()
+        if profile is None:
+            self.show_message("Select Preset", "Choose a saved preset first.")
+            return
+
+        content = BoxLayout(orientation="vertical", padding=dp(12), spacing=dp(8))
+        content.add_widget(make_label(f"Delete preset: {profile['name']}?", height=55))
+        popup = Popup(title="Confirm Deletion", content=content,
+                      size_hint=(0.9, None), height=dp(230),
+                      background="", background_color=SOFT_CREAM,
+                      title_color=BROWN, separator_color=TAN)
+
+        def delete(_):
+            updated = [saved for saved in self.profiles
+                       if saved.get("name") != profile["name"]]
+            try:
+                self.write_json(self.profile_file, updated)
+            except OSError as error:
+                popup.dismiss()
+                self.show_message("Delete Error", str(error))
+                return
+
+            popup.dismiss()
+            self.profiles = updated
+            self.load_spinner.text = "Select a saved profile"
+            if self.current_program.get("name") == profile["name"]:
+                self.current_program = {"name": "Default", "rpm": 1000, "duration": 60}
+                self.target_rpm = 1000
+                if self.connected and not self.simulation_mode:
+                    self.send_command("SET SPEED 1000")
+                    self.send_command("SET TIME 60")
+            self.refresh_profiles()
+            self.refresh_readings()
+            self.show_message("Preset Deleted", "The preset has been removed.")
+
+        content.add_widget(make_button("Delete", delete, RED))
+        content.add_widget(make_button("Cancel", lambda *_: popup.dismiss(), LIGHT_TAN))
+        popup.open()
 
     def build_save(self):
         layout = self.make_page(("Save Preset", "save"))
@@ -993,19 +1105,25 @@ class CentrifugeController(App):
                    "duration": int(self.current_program["duration"])}
         self.persist_profile(profile)
 
-    def persist_profile(self, profile):
-        self.profiles = [p for p in self.profiles if p.get("name") != profile["name"]]
-        self.profiles.append(profile)
+    def persist_profile(self, profile, replace_name=None):
+        updated = [
+            saved for saved in self.profiles
+            if saved.get("name") != profile["name"]
+            and (replace_name is None or saved.get("name") != replace_name)
+        ]
+        updated.append(profile)
         try:
-            self.write_json(self.profile_file, self.profiles)
+            self.write_json(self.profile_file, updated)
         except OSError as error:
             self.show_message("Save Error", str(error))
-            return
+            return False
+        self.profiles = updated
         self.current_program = profile.copy()
         self.target_rpm = profile["rpm"]
         self.refresh_profiles()
         self.refresh_readings()
         self.show_message("Preset Saved", f"Saved to: {self.profile_file}")
+        return True
 
     def handle_uart_line(self, raw_line):
         """Parse telemetry and command acknowledgments matching device C firmware."""
@@ -1341,7 +1459,14 @@ class CentrifugeController(App):
             self.show_message("Busy", "Wait for the current run to finish.")
             return
         profile = {"name": name, "rpm": rpm, "duration": duration}
-        self.persist_profile(profile)
+        old_name = self.editing_profile_name
+        if old_name and old_name != name:
+            if any(saved.get("name") == name for saved in self.profiles):
+                self.show_message("Duplicate Name", "A preset with that name already exists.")
+                return
+        if not self.persist_profile(profile, replace_name=old_name):
+            return
+        self.reset_profile_editor()
         self.go_to("profile")
 
     def load_profile(self, instance):
