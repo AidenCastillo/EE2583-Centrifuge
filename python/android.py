@@ -133,6 +133,27 @@ def make_label(text, size=17, height=42):
     )
 
 
+def make_wrapped_label(text, size=17, bold=False, color=BROWN):
+    label = Label(
+        text=str(text),
+        color=color,
+        font_size=dp(size),
+        size_hint=(1, None),
+        halign="left",
+        valign="top",
+    )
+
+    def update_text_size(widget, width):
+        widget.text_size = (max(dp(1), width - dp(8)), None)
+
+    def update_height(widget, texture_size):
+        widget.height = texture_size[1] + dp(8)
+
+    label.bold = bold
+    label.bind(width=update_text_size, texture_size=update_height)
+    return label
+
+
 def make_button(text, callback=None, color=TAN):
     button = Button(
         text=text,
@@ -1000,18 +1021,177 @@ class CentrifugeController(App):
 
     def build_info(self):
         layout = self.make_page(("Information", "info"))
-        layout.add_widget(make_label("PC UART mode connects via COM port at 9600 baud.", height=65))
-        layout.add_widget(make_label("Commands sent: SET SPEED, SET TIME, START, STOP, RESET, STATUS.", height=75))
-        layout.add_widget(make_label("Telemetry parsed: RPM, PWM, TRGT, ENC, STAGE, TIME.", height=75))
-        layout.add_widget(make_label("Max safe firmware speed limit: 4500 RPM.", height=65))
+        layout.spacing = dp(10)
+
+        def paragraph(text, size=15, bold=False):
+            return make_wrapped_label(text, size=size, bold=bold)
+
+        intro = Card(orientation="vertical", size_hint_y=None)
+        intro.bind(minimum_height=intro.setter("height"))
+        intro.add_widget(paragraph("How the System Works", 19, True))
+        intro.add_widget(paragraph("Group 10 | EE-2583-0A1", 15, True))
+        intro.add_widget(paragraph("Class: EE-2583 | Section: 0A1", 14))
+        intro.add_widget(paragraph("Team Members", 15, True))
+        intro.add_widget(paragraph(
+            "Abisola Agboola\nQuinton Casburn\nAiden Castillo\nFielding Zogg",
+            14,
+        ))
+        intro.add_widget(paragraph(
+            "Firmware reference: master, Nov 18, 2026 (83c8970). "
+            "App reference: combined Android version. Tap a topic to expand.",
+            12,
+        ))
+        layout.add_widget(intro)
+
+        topics = [
+            (
+                "System Architecture",
+                "The PIC16F1829 microcontroller runs at 4 MHz. It handles UART commands, "
+                "tachometer interrupts, motor PWM, timing, rotary controls and the I2C OLED "
+                "display. The Kivy app provides remote controls and displays received telemetry.",
+                "Firmware/.vscode/Firmware.mplab.json; main.c; config.h",
+            ),
+            (
+                "Communication Protocol",
+                "UART operates at 9600 baud. The app includes UART and Bluetooth connection "
+                "paths, including CC41-A BLE support. Firmware commands: SET SPEED, SET TIME, "
+                "START, STOP, RESET and STATUS. Commands are terminated by a newline or "
+                "carriage return. Telemetry includes RPM, PWM (0-255 scaled value), TRGT "
+                "(editable speed), ENC (active speed), STAGE (running flag) and TIME (seconds "
+                "remaining). Bluetooth hardware operation is not verified here.",
+                "Firmware/include/uart.c; Firmware/main.c; python/android.py",
+            ),
+            (
+                "Motor Control Algorithm",
+                "The smart_fan_control() routine calculates error = active target RPM - measured "
+                "RPM. It adjusts PWM using proportional and derivative terms; integral gain is "
+                "zero in this revision. Targets at or below 600 RPM use reduced gains and a "
+                "+/-50 RPM deadband. Adjustments and PWM output are bounded. CCP2 and Timer2 "
+                "generate the motor PWM signal.",
+                "Firmware/include/pwm.h",
+            ),
+            (
+                "Tachometer & Rotary Encoders",
+                "RA5 rising-edge interrupts count tachometer pulses. Timer1 provides a nominal "
+                "100 ms sampling interval. Instantaneous RPM = pulse count x 300. After the "
+                "first nonzero reading, the firmware filters speed using 85% previous RPM and "
+                "15% new RPM. Two separate rotary encoders adjust speed in 100 RPM steps and "
+                "duration in 10-second steps; the physical duration setting is capped at "
+                "3600 seconds.",
+                "Firmware/main.c; Firmware/include/encoder.c and encoder.h",
+            ),
+            (
+                "Operating States",
+                "The firmware defines IDLE, RUNNING, COMPLETE and FAULT. START copies editable "
+                "speed and duration into the active configuration. Timer1 decrements remaining "
+                "time once per second while running. When time reaches zero, the state becomes "
+                "COMPLETE. STOP returns to IDLE; RESET also clears the active configuration. "
+                "Non-running states command zero PWM. FAULT is defined, but automatic fault "
+                "detection is not demonstrated in this snapshot.",
+                "Firmware/include/state.c and state.h; Firmware/main.c",
+            ),
+            (
+                "Safety & Limits",
+                "UART rejects requested speeds above 4500 RPM; the physical speed knob has the "
+                "same configured limit. RB7 low invokes centrifuge_stop() in the main loop. "
+                "Instantaneous RPM readings above 9000 are excluded from the running feedback "
+                "update; this is not an automatic overspeed shutdown. The code does not "
+                "establish a certified safe mechanical speed, lid interlock or imbalance "
+                "detection.",
+                "Firmware/main.c; Firmware/include/uart.c and encoder.h",
+            ),
+            (
+                "Simulation Mode",
+                "The app starts simulated runs at zero RPM and moves the displayed speed toward "
+                "the target each update. Simulated PWM is based on the ratio of current to "
+                "target RPM. After stopping, simulated RPM decreases at 500 RPM per second. "
+                "This is a software approximation, not the firmware feedback algorithm or "
+                "measured motor behavior.",
+                "android_combined.py: start_run(), update_simulation()",
+            ),
+            (
+                "Data Management",
+                "The app stores presets and run history in local JSON files. Run records include "
+                "timestamp, profile, target and peak RPM, duration, fault and stop reason. Graph "
+                "samples record time, RPM, target RPM and PWM. Saved runs can be reviewed and "
+                "exported to CSV.",
+                "android_combined.py: load_data(), finish_run(), graph and export methods",
+            ),
+        ]
+
+        for heading, description, source in topics:
+            section = BoxLayout(orientation="vertical", size_hint_y=None, spacing=dp(6))
+            section.bind(minimum_height=section.setter("height"))
+            detail = Card(orientation="vertical", size_hint_y=None, height=0)
+            detail.bind(minimum_height=detail.setter("height"))
+
+            def toggle(
+                button,
+                panel=detail,
+                group=section,
+                body=description,
+                ref=source,
+                title=heading,
+            ):
+                if panel.parent is group:
+                    group.remove_widget(panel)
+                    panel.clear_widgets()
+                    panel.height = 0
+                    button.text = "+ " + title
+                else:
+                    panel.add_widget(paragraph(body))
+                    panel.add_widget(paragraph("Source: " + ref, 12))
+                    group.add_widget(panel)
+                    button.text = "- " + title
+
+            button = make_button("+ " + heading, toggle, BROWN)
+            button.bind(
+                width=lambda w, v: setattr(
+                    w, "text_size", (max(dp(1), v - dp(16)), None)
+                )
+            )
+            button.halign = "center"
+            button.valign = "middle"
+            button.bind(
+                texture_size=lambda w, v: setattr(
+                    w, "height", max(dp(48), v[1] + dp(16))
+                )
+            )
+            section.add_widget(button)
+            layout.add_widget(section)
 
     def build_about(self):
         layout = self.make_page(("About Centrifuge Controller", "about"))
-        layout.add_widget(make_label("Centrifuge Controller | UART & Simulation", height=70))
-        layout.add_widget(make_button("How Communication Works", lambda *_: self.go_to("info"), BROWN))
-        layout.add_widget(make_label("Version 0.5 - Firmware UART Protocol", height=55))
-        layout.add_widget(make_label("Profiles and run logs are saved in the relative centrifuge_data folder on PC.", height=95))
-        layout.add_widget(make_label("Data folder: " + self.storage_dir, size=12, height=110))
+        intro = Card(orientation="vertical", size_hint_y=None)
+        intro.bind(minimum_height=intro.setter("height"))
+        intro.add_widget(make_wrapped_label(
+            "Centrifuge Controller | UART, Bluetooth & Simulation",
+            size=18,
+            bold=True,
+        ))
+        intro.add_widget(make_wrapped_label("Group 10 | EE-2583-0A1", size=15, bold=True))
+        intro.add_widget(make_wrapped_label("Class: EE-2583 | Section: 0A1", size=14))
+        intro.add_widget(make_wrapped_label("Team Members", size=15, bold=True))
+        intro.add_widget(make_wrapped_label(
+            "Abisola Agboola\nQuinton Casburn\nAiden Castillo\nFielding Zogg",
+            size=14,
+        ))
+        layout.add_widget(intro)
+        layout.add_widget(make_button("System Information", lambda *_: self.go_to("info"), BROWN))
+
+        storage = Card(orientation="vertical", size_hint_y=None)
+        storage.bind(minimum_height=storage.setter("height"))
+        storage.add_widget(make_wrapped_label("Version 0.5 - Firmware UART Protocol", size=14))
+        storage.add_widget(make_wrapped_label(
+            "Profiles and run logs are saved locally on this device.",
+            size=13,
+        ))
+        storage.add_widget(make_wrapped_label(
+            "Data folder: " + self.storage_dir,
+            size=12,
+            color=MUTED_BROWN,
+        ))
+        layout.add_widget(storage)
 
     def load_data(self):
         self.profiles = []
