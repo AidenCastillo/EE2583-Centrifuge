@@ -68,6 +68,7 @@ else:
 
 # Nordic UART Service (NUS) UUIDs for BLE devices (e.g., ESP32 / nRF52)
 TARGET_BT_NAME = "CC41-A"
+TARGET_BT_ADDRESS = "001583008A7F"
 
 # CC41-A / HM-10 BLE UART Service & Characteristic UUIDs
 CC41_SERVICE_UUID = "0000ffe0-0000-1000-8000-00805f9b34fb"
@@ -460,6 +461,7 @@ class CentrifugeController(App):
         self._android_ble_controller = None
         self._android_ble_listener = None
         self._android_ble_scan_started = False
+        self._android_ble_target_found = False
         self.android_ble_devices = {}
 
         self.running = False
@@ -1762,6 +1764,7 @@ class CentrifugeController(App):
             return
         try:
             self.android_ble_devices = {}
+            self._android_ble_target_found = False
             self.android_ble_spinner.values = []
             self.android_ble_spinner.text = "Scanning for BLE devices..."
             self.connected = False
@@ -1816,7 +1819,19 @@ class CentrifugeController(App):
             )
 
     def _on_android_ble_device_found(self, name, address):
+        if self._android_ble_target_found:
+            return
         display_name = str(name or "").strip() or "Unnamed BLE device"
+        is_target_name = TARGET_BT_NAME.casefold() in display_name.casefold()
+        normalized_address = str(address or "").replace(":", "").replace("-", "").upper()
+        is_target = is_target_name or normalized_address == TARGET_BT_ADDRESS
+        if is_target:
+            self._android_ble_target_found = True
+            if not is_target_name:
+                display_name = TARGET_BT_NAME
+            self.android_ble_devices.clear()
+            self._android_ble_scan_started = False
+            self.btn_ble_scan.text = "Scan Again"
         label = f"{display_name} [{address}]"
         selected = self.android_ble_spinner.text
         for existing_label, existing_address in list(self.android_ble_devices.items()):

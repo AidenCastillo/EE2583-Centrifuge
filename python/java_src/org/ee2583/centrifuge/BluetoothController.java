@@ -1,3 +1,6 @@
+// Copyright (c) 2026 Aiden Castillo, Quinton Casburn, Fielding Zogg, Ab Agboola. All Rights Reserved.
+// Created for EE 2583 - Paul Morton - University of Texas at San Antonio.
+// Unauthorized copying or submission of this file, via any medium, is strictly prohibited.
 package org.ee2583.centrifuge;
 
 import android.bluetooth.BluetoothAdapter;
@@ -43,6 +46,8 @@ public final class BluetoothController {
             UUID.fromString("0000ffe1-0000-1000-8000-00805f9b34fb");
     private static final UUID CCCD_UUID =
             UUID.fromString("00002902-0000-1000-8000-00805f9b34fb");
+    private static final String TARGET_DEVICE_NAME = "CC41-A";
+    private static final String TARGET_DEVICE_ADDRESS = "001583008A7F";
 
     private final Context context;
     private final Listener listener;
@@ -52,6 +57,7 @@ public final class BluetoothController {
     private BluetoothGatt gatt;
     private BluetoothGattCharacteristic characteristic;
     private boolean closed;
+    private boolean targetFound;
     private final Set<String> loggedAdvertisements = new HashSet<>();
     private final Map<String, String> reportedNames = new HashMap<>();
     private final Queue<byte[]> writeQueue = new ArrayDeque<>();
@@ -79,6 +85,7 @@ public final class BluetoothController {
                 return;
             }
             closed = false;
+            targetFound = false;
             loggedAdvertisements.clear();
             reportedNames.clear();
             scanCallback = new ScanCallback() {
@@ -110,7 +117,7 @@ public final class BluetoothController {
     }
 
     private synchronized void reportDevice(ScanResult result) {
-        if (closed || gatt != null) {
+        if (closed || gatt != null || targetFound) {
             return;
         }
         BluetoothDevice device = result.getDevice();
@@ -127,6 +134,19 @@ public final class BluetoothController {
             Log.d(TAG, "BLE device name=" + (name == null ? "<unnamed>" : name)
                     + " address=" + address + " rssi=" + result.getRssi()
                     + " services=" + advertisedServices);
+        }
+        String normalizedAddress = address == null
+                ? "" : address.replace(":", "").replace("-", "").toUpperCase();
+        boolean isTarget = (name != null
+                && name.toUpperCase().contains(TARGET_DEVICE_NAME))
+                || TARGET_DEVICE_ADDRESS.equals(normalizedAddress);
+        if (isTarget) {
+            targetFound = true;
+            stopScan();
+            if (!closed) {
+                listener.onDeviceFound(name == null ? TARGET_DEVICE_NAME : name, address);
+            }
+            return;
         }
         String oldName = reportedNames.get(address);
         String reportedName = name == null ? "" : name;
