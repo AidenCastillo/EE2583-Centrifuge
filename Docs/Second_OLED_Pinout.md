@@ -7,7 +7,7 @@ Firmware baseline: `second-oled` at `6bfadd5`. MCU: Microchip PIC16F1829. Physic
 | PDIP / SOIC / SSOP | QFN / UQFN | PIC pin | Firmware function |
 | ---: | ---: | --- | --- |
 | 1 | 18 | VDD | PIC supply |
-| 2 | 19 | RA5 | Fan tachometer input, rising-edge interrupt |
+| 2 | 19 | RA5 | Fan tachometer input, rising-edge interrupt with weak pull-up |
 | 3 | 20 | RA4 | RPM encoder CLK / A |
 | 4 | 1 | RA3 / MCLR / VPP | Reset and ICSP programming voltage |
 | 5 | 2 | RC5 | PIC UART RX ← adapter TX |

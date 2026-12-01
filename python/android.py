@@ -1,3 +1,7 @@
+# Copyright (c) 2026 Aiden Castillo, Quinton Casburn, Fielding Zogg, Ab Agboola. All Rights Reserved.
+# Created for EE 2583 - Paul Morton - University of Texas at San Antonio.
+# Unauthorized copying or submission of this file, via any medium, is strictly prohibited.
+
 #python -m pip install "kivy[base]"
 #mkdir -p ~/centrifuge_build
 # cp /mnt/d/source/EE2583-Centrifuge/python/android.py ~/centrifuge_build/main.py

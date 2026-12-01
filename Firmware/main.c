@@ -1,3 +1,7 @@
+// Copyright (c) 2026 Aiden Castillo, Quinton Casburn, Fielding Zogg, Ab Agboola. All Rights Reserved.
+// Created for EE 2583 - Paul Morton - University of Texas at San Antonio.
+// Unauthorized copying or submission of this file, via any medium, is strictly prohibited.
+
 #include <xc.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -43,9 +47,11 @@
 // 65536 - (100ms / (4 / 4MHz * 2)) = 65536 - 50000 = 15536 -> 0x3CB0
 #define TMR1_PRELOAD_H 0x3C
 #define TMR1_PRELOAD_L 0xB0
+#define TACH_RPM_PER_PULSE_PER_100MS 300UL // Assumes two tach pulses per revolution.
 
 // Fan pulse counter
 volatile unsigned int fan_pulse_count = 0;
+volatile unsigned int tach_elapsed_ticks = 0;
 unsigned int rpm = 0;
 #define ENCODER_DISPLAY_HOLD_TICKS 30
 unsigned char encoder_display_hold_ticks = 0;
@@ -160,6 +166,16 @@ static void update_safety_display(void) {
     }
 }
 
+static void reset_tach_measurement(void) {
+    unsigned char interrupts_were_enabled = INTCONbits.GIE;
+    INTCONbits.GIE = 0;
+    fan_pulse_count = 0;
+    tach_elapsed_ticks = 0;
+    tach_flag = 0;
+    INTCONbits.GIE = interrupts_were_enabled;
+    rpm = 0;
+}
+
 static void update_fan_power(void) {
     static unsigned char previous_brake_active = 0;
     unsigned char brake_active = PORTBbits.RB7 == 0;
@@ -234,6 +250,9 @@ void __interrupt() ISR(void) {
         
         timer_100ms_ticks++;
         tach_flag = 1;       
+        if (tach_elapsed_ticks < 0xFFFFU) {
+            tach_elapsed_ticks++;
+        }
 
         if (ebrake_screen_ticks_remaining > 0) {
             ebrake_screen_ticks_remaining--;
@@ -370,23 +389,35 @@ int main(){
 
         if (centrifuge_state == CENTRIFUGE_RUNNING &&
             previous_state != CENTRIFUGE_RUNNING) {
+            reset_tach_measurement();
             time_remaining_s = active_get_duration();
             buzzer_stop();
+        } else if (previous_state == CENTRIFUGE_RUNNING &&
+                   centrifuge_state != CENTRIFUGE_RUNNING) {
+            reset_tach_measurement();
+            time_remaining_s = 0;
         }
         previous_state = centrifuge_state;
-        // Check if 1 second has elapsed
+        // Convert the pulse count using the full elapsed sampling interval.
         if (tach_flag) {            
             INTCONbits.GIE = 0;
             final_count = fan_pulse_count;
-            fan_pulse_count = 0; // Reset counter for the next second
-            tach_flag = 0; // Clear the flag
+            unsigned int elapsed_ticks = tach_elapsed_ticks;
+            fan_pulse_count = 0;
+            tach_elapsed_ticks = 0;
+            tach_flag = 0;
             INTCONbits.GIE = 1;
 
             if (encoder_display_hold_ticks > 0) {
                 encoder_display_hold_ticks--;
             }
 
-            unsigned int instant_rpm = ((unsigned int)final_count * 300);
+            unsigned long measured_rpm = elapsed_ticks > 0
+                ? ((unsigned long)final_count * TACH_RPM_PER_PULSE_PER_100MS) / elapsed_ticks
+                : 0;
+            unsigned int instant_rpm = measured_rpm > 65535UL
+                ? 65535U
+                : (unsigned int)measured_rpm;
 
             if (centrifuge_state == CENTRIFUGE_RUNNING) {
                 if (instant_rpm <= 9000) {

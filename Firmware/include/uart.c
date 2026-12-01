@@ -1,3 +1,6 @@
+// Copyright (c) 2026 Aiden Castillo, Quinton Casburn, Fielding Zogg, Ab Agboola. All Rights Reserved.
+// Created for EE 2583 - Paul Morton - University of Texas at San Antonio.
+// Unauthorized copying or submission of this file, via any medium, is strictly prohibited.
 #include <xc.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -75,6 +78,7 @@ void clockAndpin_config(){
     ANSELA      = 0X00; 
     ANSELB      = 0X00; 
     ANSELC      = 0X00; 
+    WPUAbits.WPUA5 = 1;  // Hold an open-collector fan tach signal high when inactive.
     WPUCbits.WPUC1 = 1;  // Open switch or broken wire reads as lid open.
     OPTION_REGbits.nWPUEN = 0;
     
