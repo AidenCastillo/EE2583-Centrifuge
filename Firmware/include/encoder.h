@@ -10,7 +10,7 @@
 extern volatile unsigned char timer_100ms_ticks;
 
 #define ENCODER_RPM_STEP        100
-#define ENCODER_MAX_RPM         4500
+#define ENCODER_MAX_RPM         5500
 #define ENCODER_DIRECTION       1  // Use -1 to reverse knob direction
 #define ENCODER_EDGES_PER_CLICK 2  // Use 2 if two detents give one change
 #define ENCODER_BUTTON_ACTIVE_LOW 1
