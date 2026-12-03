@@ -1,0 +1,13 @@
+Bill of Materials:
+
+2x OLED Display: Weewooday 0.96 Inch OLED Module 12864 I2C, https://www.amazon.com/dp/B09JWN8K99?ref_=ppx_hzsearch_conn_dt_b_fed_asin_title_2&th=1
+2x Rotery Encoder: HiLetgo 360 Degrees Rotary Encoder Module, https://www.amazon.com/dp/B07WZF1TXX?ref_=ppx_hzsearch_conn_dt_b_fed_asin_title_6
+2x Control Switches: Not Avalible
+1x Red LED: XL-234SURD-L, https://www.digikey.com/en/products/detail/xinglight/XL-234SURD-L/25673221?s=N4IgjCBcoMwOxVAYygMwIYBsDOBTANCAPZQDaIMAnAKwBMYlIAuoQA4AuUIAyuwE4BLAHYBzEAF9CtAAy0AHIhApIGHAWJkKlGGBgxmbTpB79hY8ZJC1N2AI4BXdH1wACZwBMXmXO%2BbigA
+1x Green Panel LED: Not Avalible
+1x Server Fan: https://www.amazon.com/dp/B09VGVQKJD?ref=ppx_pop_mob_ap_share
+1x Adafruit Adafruit USB Type C Power Delivery Dummy - I2C: https://www.adafruit.com/product/5991?gad_source=1&gad_campaignid=23986111167&gbraid=0AAAAADx9JvSCyEwdr2jIMaKMXtPfb9cTr&gclid=Cj0KCQiAw8TYBhCLARIsAORGCx5xq79bIfA67K2NRq6Q4QPD8GWQAzTLIGASINqAM1bMIlywEF1mjDIaAjpaEALw_wcB
+1x Safety Switch: Recessed Wired Security Window Gate Contact Sensor, https://www.amazon.com/dp/B07YFBG27Y?ref=ppx_yo2ov_dt_b_fed_asin_title&th=1
+1x 6010 Deep Groove Ball Bearings 50x80x16mm P5 Open Type Lubricated Bearings: https://www.amazon.com/dp/B0DZCYQ27P?ref=ppx_yo2ov_dt_b_fed_asin_title
+1x PWM Fan Header: https://www.amazon.com/Cable-Matters-4-Pack-PWM-Extension/dp/B0CNLDNZB2/ref=sr_1_4?crid=AUM6DR05HH06&dib=eyJ2IjoiMSJ9.KNNLcw8FAf9PUOLITsXB1HUMPFHl-9BS2sR3nQ5Z4_8dxqL0tf0tuwelHExpQqXp-mb5MV-cxeYAs8SYiO5tTHeGeuWGKJGXorGy18H4H-2FVCkPbgLX7Up90nEO-34cYwfefBI5ELgflMSqMBFd4JdhRxWV2sey75FyFYBEZPbGwNMs7SZQiZrEydWOUhiqABBr_DgtGxBT6MpybkbyaKtIqXmaev50L7ClMI1W6TuDdd8S77Ey8n9fJA3-SC1N1RHflC89QnVs51oUEtW4UJBhYetLXDQA3p1v55vwGuQ.O5KnR7EJcbaIS6OqNbvpIDR7d_fSMTDHiM8Eb5kCfsA&dib_tag=se&keywords=pwm+fan+header&qid=1796330152&s=industrial&sprefix=pwm+fan+header%2Cindustrial%2C169&sr=1-4
+1x Red and Black Wire 22awg: https://www.amazon.com/dp/B09WHQ18KL?ref=ppx_pop_mob_ap_share&th=1
